@@ -1,0 +1,14 @@
+namespace examples.basic
+
+test "name a download after its title" {
+    assert safe_filename.clean("Q3 report: draft/final?.pdf")? == "Q3 report_ draft_final_.pdf"
+    assert safe_filename.clean("a/b", replacement: "-")? == "a-b"
+}
+
+test "choose a name when nothing is left" {
+    let name = safe_filename.clean("..") catch {
+        safe_filename.Error.Empty => "unnamed",
+        e => fail e,
+    }
+    assert name == "unnamed"
+}

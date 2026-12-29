@@ -1,0 +1,106 @@
+/// Turns any text into one filename that is valid on Windows, Linux and macOS.
+namespace safe_filename
+
+pub struct Options {
+    /// Written in place of each forbidden character. Can be empty.
+    pub replacement: str = "_",
+    /// The longest allowed result, in UTF-8 bytes. Common filesystems refuse more than 255.
+    pub max_bytes: u64 = 255,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// Nothing is left of the text, for example because it is empty or `..`.
+    Empty,
+    /// `options.replacement` contains a forbidden character.
+    InvalidReplacement,
+}
+
+// The longest extension to keep when a name is cut, in bytes and with its dot.
+priv const MAX_EXTENSION: u64 = 16
+
+// https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+// `CONIN$` and `CONOUT$` are not in that list, but `CreateFile` opens the console for them.
+priv const DEVICES: [str; 30] = [
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
+]
+
+/// Returns `text` as one filename that is valid on Windows, Linux and macOS. The result does not
+/// depend on the system that runs the code. A valid filename comes back unchanged.
+///
+/// - `options.replacement` replaces each forbidden character: `/ \ < > : " | ? *`, the control
+///   characters U+0000 to U+001F and U+007F to U+009F, and the Unicode noncharacters.
+/// - Dots and spaces at the end are removed.
+/// - A Windows device name, such as `CON` or `nul.txt`, gets a `_` in front.
+/// - A name longer than `options.max_bytes` is cut between two code points. The last extension
+///   stays if it has no spaces, has at most 16 bytes with its dot, and leaves room for a part of the
+///   name.
+///
+/// Two texts can give the same name. `text` is one filename, so a path becomes one long name. macOS
+/// also refuses characters that are newer than its Unicode version, and they are not replaced.
+///
+/// Fails with `Empty` if nothing is left, and with `InvalidReplacement` if `options.replacement`
+/// contains a forbidden character.
+pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
+    for c in options.replacement.chars() {
+        if is_forbidden(c) { fail Error.InvalidReplacement }
+    }
+    let name = ""
+    for c in text.chars() {
+        if is_forbidden(c) {
+            name.push(options.replacement)
+        } else {
+            name.push_char(c)
+        }
+    }
+    name = shorten(name, options.max_bytes)
+    // The cut can create a device name, so this check comes after it.
+    if is_device(name) {
+        name = shorten("_$name", options.max_bytes)
+    }
+    if name.is_empty() { fail Error.Empty }
+    name
+}
+
+priv fn is_forbidden(c: std.text.Char) -> bool {
+    match c {
+        '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*' => true,
+        // macOS refuses a name with a noncharacter: U+FDD0 to U+FDEF and the last two of each plane.
+        _ => c < 0x20 || (c >= 0x7f && c <= 0x9f) || (c >= 0xfdd0 && c <= 0xfdef) || (c & 0xfffe) == 0xfffe,
+    }
+}
+
+/// `name` without the dots and spaces at its end, in at most `max` bytes.
+priv fn shorten(name: str, max: u64) -> str {
+    let whole: view str = name[..trimmed_len(name)]
+    if whole.len() <= max { return whole.to_owned() }
+    let extension: view str = whole[(whole.rfind(".") ?? 0)..]
+    if extension.len() <= MAX_EXTENSION && extension.len() < max && !extension.contains(" ") {
+        let stem: view str = whole[..whole.floor_char_boundary(max - extension.len())]
+        if !stem.is_empty() { return "$stem$extension" }
+    }
+    let cut: view str = whole[..whole.floor_char_boundary(max)]
+    let kept: view str = cut[..trimmed_len(cut)]
+    kept.to_owned()
+}
+
+/// The length of `name` without the dots and spaces at its end.
+priv fn trimmed_len(name: str) -> u64 {
+    let end = name.len()
+    while end > 0 && (name.byte(end - 1) == '.' || name.byte(end - 1) == ' ') {
+        end -= 1
+    }
+    end
+}
+
+/// Windows ignores the case, everything after the first dot, and spaces before that dot.
+priv fn is_device(name: str) -> bool {
+    let base: view str = name[..(name.find(".") ?? name.len())]
+    let stem: view str = base[..trimmed_len(base)]
+    for device in DEVICES {
+        if stem.eq_ignore_ascii_case(device) { return true }
+    }
+    false
+}
