@@ -5,101 +5,8 @@ priv fn failure(text: str, options: Options = .{}) -> Option<Error> {
     (try clean(text, options)).err()
 }
 
-/// The rule that `name` breaks, or an empty text. This check shares no code with the library.
-priv fn broken_rule(name: str, max: u64) -> str {
-    if name.is_empty() { return "empty" }
-    if name.len() > max { return "too long" }
-    if name.ends_with(".") || name.ends_with(" ") { return "dot or space at the end" }
-    for mark in ["/", "\\", "<", ">", ":", "\"", "|", "?", "*"] {
-        if name.contains(mark) { return "forbidden $mark" }
-    }
-    for c in name.chars() {
-        if c < 32 || (c > 126 && c < 160) { return "control character" }
-        if c >= 64976 && c <= 65007 { return "noncharacter" }
-        if c % 65536 >= 65534 { return "noncharacter" }
-    }
-    let parts = name.split(".")
-    let stem = parts[0].lower()
-    let end = stem.len()
-    while end > 0 && stem.byte(end - 1) == ' ' { end -= 1 }
-    let devices = "con prn aux nul conin$$ conout$$ clock$$"
-    for port in ["com", "lpt"] {
-        for digit in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"] {
-            devices.push(" $port$digit")
-        }
-    }
-    for device in devices.split(" ") {
-        if device == stem[..end] { return "device name" }
-    }
-    ""
-}
-
-/// Text that is likely to break a rule.
-priv fn draw_text(mut t: std.Tape) -> str {
-    let parts = [
-        "/", "\\", ":", "*", "\0", "\n", "\u{7f}", "\u{85}", "\u{fdd0}", "\u{ffff}", "\u{10fffe}", ".", ".", " ", " ",
-        "..", ".txt", ".tar.gz", "con", "CON", "Nul", "aux", "prn", "com", "LPT", "1", "9", "0", "¹", "³", "conin$$",
-        "CONOUT$$", "clock$$", "_", "a", "Z", "é", "e\u{301}", "字", "😀", "\u{202e}", "\u{a0}", "report", "long name with words",
-    ]
-    if t.pick(4) == 0 { return t.utf8(40) }
-    let out = ""
-    for _ in 0..t.pick(10) {
-        let part = parts[t.pick(parts.len())].clone()
-        let count = if t.pick(8) == 0 { t.pick(300) } else { 1 }
-        out.push(part.repeat(count))
-    }
-    out
-}
-
-priv fn draw_max(mut t: std.Tape) -> u64 {
-    match t.pick(3) {
-        0 => 255,
-        1 => t.pick(12),
-        _ => t.pick(300),
-    }
-}
-
-test "the result is always valid, and cleaning it again changes nothing" {
-    let replacements = ["", "_", "-", ".", " ", "..", "CON", "nul.", "1", "é", "😀", ".txt", "long replacement"]
-    verify.property(seed: 1, trials: 20_000) { mut t =>
-        let text = draw_text(mut t)
-        let replacement = replacements[t.pick(replacements.len())].clone()
-        let max = draw_max(mut t)
-        t.show("text", text)
-        t.show("replacement", replacement)
-        t.show("max", max)
-        match try clean(text, replacement: replacement.clone(), max_bytes: max) {
-            .Ok(name) => {
-                let again = (try clean(name, replacement: replacement.clone(), max_bytes: max)).ok()
-                t.show("name", name)
-                t.show("broken rule", broken_rule(name, max))
-                broken_rule(name, max).is_empty() && again == .Some(name.clone())
-            }
-            .Err(e) => e == .Empty,
-        }
-    }
-}
-
-test "a valid name comes back unchanged" {
-    verify.property(seed: 2, trials: 20_000) { mut t =>
-        let text = draw_text(mut t)
-        let max = draw_max(mut t)
-        t.show("text", text)
-        t.show("max", max)
-        !broken_rule(text, max).is_empty() || (try clean(text, max_bytes: max)).ok() == .Some(text.clone())
-    }
-}
-
-test "text with a letter is never empty if nothing is cut" {
-    verify.property(seed: 3, trials: 5_000) { mut t =>
-        let text = "${draw_text(mut t)}a${draw_text(mut t)}"
-        t.show("text", text)
-        (try clean(text, max_bytes: std.u64.MAX)).is_ok()
-    }
-}
-
 test "ordinary names stay as they are" {
-    for name in ["report.pdf", "a", "Ünïcode 字 😀.txt", ".gitignore", "-rf", " x", "a..b", "a . b", "~$$x;&'%#@!()[]{}=+,^`"] {
+    for name in ["report.pdf", "a", "Ünïcode 字 😀.txt", ".gitignore", "-rf", " x", "a..b", "a . b", ".htaccess", "setup.exe", "a\u{202e}b", "~$$x;&'%#@!()[]{}=+,^`"] {
         assert clean(name)? == name
     }
 }
@@ -107,30 +14,10 @@ test "ordinary names stay as they are" {
 test "forbidden characters are replaced one by one" {
     assert clean("a/b\\c<d>e:f\"g|h?i*j")? == "a_b_c_d_e_f_g_h_i_j"
     assert clean("a//b")? == "a__b"
+    assert clean("a\n\u{ffff}b")? == "a__b"
     assert clean("../../etc/passwd")? == ".._.._etc_passwd"
     assert clean("C:\\dir\\file.txt")? == "C__dir_file.txt"
     assert clean("file.txt:stream")? == "file.txt_stream"
-}
-
-test "control characters are replaced" {
-    for code in 0u32..0xa0 {
-        let c = std.text.Char(code)
-        let text = "a"
-        text.push_char(c)
-        text.push("b")
-        let control = code < 0x20 || code >= 0x7f
-        assert (clean(text)? == "a_b") == (control || "/\\<>:\"|?*_".contains(text[1..text.len() - 1]))
-    }
-    assert clean("a\u{a0}b")? == "a\u{a0}b"
-}
-
-test "noncharacters are replaced and their neighbors are not" {
-    for text in ["a\u{fdd0}b", "a\u{fdef}b", "a\u{fffe}b", "a\u{ffff}b", "a\u{1fffe}b", "a\u{10ffff}b"] {
-        assert clean(text)? == "a_b"
-    }
-    for text in ["a\u{fdcf}b", "a\u{fdf0}b", "a\u{fffd}b", "a\u{10000}b", "a\u{10fffd}b"] {
-        assert clean(text)? == text
-    }
 }
 
 test "the replacement can be empty or longer than one character" {
@@ -144,6 +31,8 @@ test "a replacement with a forbidden character fails" {
         // The text needs no replacement. The call fails so that the mistake shows up early.
         assert failure("abc", replacement: replacement.clone()) == .Some(.InvalidReplacement)
     }
+    // It comes before `Empty`.
+    assert failure("", replacement: "/") == .Some(.InvalidReplacement)
 }
 
 test "a replacement can't cause an invalid name" {
@@ -160,25 +49,20 @@ test "dots and spaces at the end are removed" {
     assert clean("name.txt ")? == "name.txt"
     assert clean("...name")? == "...name"
     assert clean("a/. ")? == "a_"
+    assert clean("a${" .".repeat(100_000)}")? == "a"
 }
 
 test "device names get an underscore" {
-    for device in ["CON", "PRN", "AUX", "NUL", "CONIN$$", "CONOUT$$", "CLOCK$$", "COM0", "LPT0"] {
-        assert clean(device)? == "_$device"
-        assert clean(device.lower())? == "_${device.lower()}"
-    }
-    for port in ["COM", "LPT"] {
-        for digit in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"] {
-            assert clean("$port$digit")? == "_$port$digit"
-        }
-    }
-    for name in ["nul.txt", "NUL.tar.gz", "Con.", "aux .txt", "cOm¹.log", "nul . x"] {
-        assert clean(name)?.starts_with("_")
-    }
+    assert clean("CON")? == "_CON"
+    assert clean("nul.txt")? == "_nul.txt"
+    assert clean("NUL.tar.gz")? == "_NUL.tar.gz"
+    assert clean("cOm¹.log")? == "_cOm¹.log"
+    assert clean("aux .txt")? == "_aux .txt"
+    assert clean("lpt1 . ")? == "_lpt1"
 }
 
 test "names that only look like device names stay as they are" {
-    for name in ["CONSOLE", "COM", "COM10", "COM⁴", "LPT", "a.con", "con-1", "_con", " con", "nul_.txt", "CONIN"] {
+    for name in ["CONSOLE", "COM", "COM10", "COM⁴", "LPT", "a.con", "con-1", "_con", " con", "nul_.txt", "CONIN", "cloc\u{212a}$$"] {
         assert clean(name)? == name
     }
 }
@@ -204,11 +88,14 @@ test "the limit counts bytes and never cuts a character" {
         assert clean("abcd", max_bytes: max)? == "abcd"[..max]
     }
     assert clean("a".repeat(300), max_bytes: 1000)? == "a".repeat(300)
+    // An accented letter of two code points can lose its accent.
+    assert clean("e\u{301}", max_bytes: 2)? == "e"
 }
 
 test "the extension stays when a name is cut" {
     let long = "a".repeat(300)
     assert clean("$long.txt")? == "${"a".repeat(251)}.txt"
+    assert clean("${"/".repeat(100_000)}.txt")? == "${"_".repeat(251)}.txt"
     assert clean("$long.tar.gz")? == "${"a".repeat(252)}.gz"
     assert clean("${"字".repeat(100)}.txt")? == "${"字".repeat(83)}.txt"
     // 16 bytes with the dot are kept, 17 are not.
@@ -230,4 +117,5 @@ test "a cut can't cause an invalid name" {
     assert clean("con", max_bytes: 3)? == "_co"
     assert clean("console.txt", max_bytes: 7)? == "_co.txt"
     assert clean("lpt¹", max_bytes: 5)? == "_lpt"
+    assert clean("con. a", max_bytes: 6)? == "_con"
 }

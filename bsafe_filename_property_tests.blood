@@ -1,0 +1,441 @@
+/// Properties of `clean`. The main one compares it with a slow model of the README.
+namespace bsafe_filename
+
+@derive(Show)
+priv struct Case { text: str, replacement: str, max: u64 }
+
+priv fn cleaned(c: Case) -> Result<str, Error> {
+    try clean(c.text, replacement: c.replacement.clone(), max_bytes: c.max)
+}
+
+// The model. It works on a list of code points, follows the README rule by rule and shares no code
+// with the library. If the two differ, the README says which one is wrong.
+
+priv fn is_banned(c: u32) -> bool {
+    if c < 0x20 || (c >= 0x7f && c <= 0x9f) { return true }
+    // The noncharacters are U+FDD0 to U+FDEF and the last two code points of each plane.
+    if (c >= 0xfdd0 && c <= 0xfdef) || c % 0x10000 >= 0xfffe { return true }
+    "/\\<>:\"|?*".contains(std.text.from_scalar(c))
+}
+
+priv fn points_of(text: str) -> Vec<u32> {
+    let points: Vec<u32> = []
+    // `+ 0` makes a plain `u32` of a `std.text.Char`.
+    for c in text.chars() { points.push(c + 0) }
+    points
+}
+
+priv fn text_of(points: [u32]) -> str {
+    let text = ""
+    for c in points { text.push_scalar(c) }
+    text
+}
+
+/// The bytes that the code point `c` has in UTF-8.
+priv fn width(c: u32) -> u64 {
+    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}
+
+priv fn size(points: [u32]) -> u64 {
+    let total: u64 = 0
+    for c in points { total += width(c) }
+    total
+}
+
+/// Rule 1.
+priv fn replaced(text: str, replacement: str) -> Vec<u32> {
+    let points: Vec<u32> = []
+    for c in points_of(text) {
+        if is_banned(c) { points.append_copy(points_of(replacement)) } else { points.push(c) }
+    }
+    points
+}
+
+/// Rule 2.
+priv fn trimmed(move points: Vec<u32>) -> Vec<u32> {
+    while !points.is_empty() && ends_open(points) { points.truncate(points.len() - 1) }
+    points
+}
+
+/// Whether `points` ends with a dot or a space.
+priv fn ends_open(points: Vec<u32>) -> bool {
+    let last = points[points.len() - 1]
+    last == '.' || last == ' '
+}
+
+/// Rule 3.
+priv fn limited(points: Vec<u32>, max: u64) -> Vec<u32> {
+    if size(points) <= max { return points.clone() }
+    let extension = extension_of(points)
+    if !extension.is_empty() && size(extension) <= 16 && size(extension) < max && !extension.contains(' ') {
+        let stem = shortened(points.slice(0, points.len() - extension.len()), max - size(extension))
+        if !stem.is_empty() {
+            stem.append_copy(extension)
+            return stem
+        }
+    }
+    trimmed(shortened(points.clone(), max))
+}
+
+/// `points` with one code point less at a time, until it fits in `max` bytes.
+priv fn shortened(move points: Vec<u32>, max: u64) -> Vec<u32> {
+    let left = size(points)
+    while left > max {
+        left -= width(points[points.len() - 1])
+        points.truncate(points.len() - 1)
+    }
+    points
+}
+
+/// The last dot and all that follows it. Empty if there is no dot.
+priv fn extension_of(points: [u32]) -> Vec<u32> {
+    let extension: Vec<u32> = []
+    for c in points {
+        if c == '.' { extension = [] }
+        if c == '.' || !extension.is_empty() { extension.push(c) }
+    }
+    extension
+}
+
+priv fn device_names() -> Vec<str> {
+    let names = "con prn aux nul conin$ conout$ clock$".split(" ")
+    for port in ["com", "lpt"] {
+        for digit in "0123456789¹²³".chars() { names.push("$port${std.text.from_scalar(digit)}") }
+    }
+    names
+}
+
+/// Whether Windows reserves `points`, with or without an extension.
+priv fn is_device_name(points: [u32]) -> bool {
+    let stem: Vec<u32> = []
+    for c in points {
+        if c == '.' { break }
+        stem.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+    device_names().contains(text_of(trimmed(move stem)))
+}
+
+priv fn underscored(points: Vec<u32>) -> Vec<u32> {
+    let name: Vec<u32> = ['_']
+    name.append_copy(points)
+    name
+}
+
+priv fn model(c: Case) -> Result<str, Error> {
+    for r in points_of(c.replacement) {
+        if is_banned(r) { return .Err(.InvalidReplacement) }
+    }
+    let name = limited(trimmed(replaced(c.text, c.replacement)), c.max)
+    // Rule 4.
+    if is_device_name(name) { name = limited(underscored(name), c.max) }
+    if name.is_empty() { .Err(.Empty) } else { .Ok(text_of(name)) }
+}
+
+// The generator. Every character is assigned in Unicode, because macOS refuses names with others.
+
+priv const PIECES: [str; 58] = [
+    "/", "\\", "<", ">", ":", "\"", "|", "?", "*", "\0", "\n", "\u{1f}", "\u{7f}", "\u{80}", "\u{9f}",
+    "\u{fdd0}", "\u{fdef}", "\u{fffe}", "\u{10ffff}", ".", ".", ".", " ", " ", " ", "..", ". ", " .",
+    ".txt", ".tar.gz", "con", "CON", "Nul", "aux", "pRn", "com", "LPT", "conin$", "CONOUT$", "clock$",
+    "0", "1", "9", "¹", "³", "⁴", "_", "a", "Z", "~", "!", "é", "e\u{301}", "\u{a0}", "字", "\u{202e}", "\u{fffd}", "😀",
+]
+
+priv const REPLACEMENTS: [str; 32] = [
+    "", "", "_", "_", "_", "-", ".", " ", "..", " .", ". ", ".a", "a.", "a ", "a. ", "a.b", ".txt", ". txt",
+    "con", "CON.", "n", "1", "¹", "nul.", "é", "字", "😀", ".é", "....................",
+    "a replacement of more than fifty characters, with dots. and spaces ", "/", "a\0",
+]
+
+priv fn draw_piece(mut t: std.Tape) -> str {
+    PIECES[t.pick(PIECES.len())].clone()
+}
+
+priv fn draw_text(mut t: std.Tape) -> str {
+    let text = ""
+    if t.pick(4) == 0 { text.push(draw_device(mut t)) }
+    for _ in 0..t.pick(6) {
+        let count = match t.pick(32) {
+            0 => t.pick(3000),
+            1 | 2 | 3 | 4 => t.pick(30),
+            _ => 1,
+        }
+        text.push(draw_piece(mut t).repeat(count))
+    }
+    if t.bool() {
+        // An extension around the limit of 16 bytes. A replacement can turn the `/` into its dot.
+        text.push(if t.pick(4) == 0 { "/" } else { "." })
+        let end = text.len() + (if t.bool() { t.pick(20) } else { 14 + t.pick(3) })
+        while text.len() < end { text.push(if t.pick(6) == 0 { draw_piece(mut t) } else { "x" }) }
+    }
+    if t.pick(3) == 0 {
+        // An end that is trimmed. The `/` is too if the replacement has only dots and spaces.
+        let part = [".", " ", ". ", "/"][t.pick(4)].clone()
+        text.push(part.repeat(if t.pick(8) == 0 { t.pick(3000) } else { t.pick(6) }))
+    }
+    text
+}
+
+/// A device name in any case.
+priv fn draw_device(mut t: std.Tape) -> str {
+    let names = device_names()
+    let name = ""
+    for c in names[t.pick(names.len())].chars() {
+        name.push_scalar(if c >= 'a' && c <= 'z' && t.bool() { c - 32 } else { c + 0 })
+    }
+    name
+}
+
+/// A limit that is likely to be next to a length that matters for `text`.
+priv fn draw_max(mut t: std.Tape, text: str, replacement: str) -> u64 {
+    let all = replaced(text, replacement)
+    let whole = trimmed(all.clone())
+    let near = match t.pick(10) {
+        0 => return 255,
+        1 => return std.u64.MAX,
+        2 | 3 => return t.pick(20),
+        4 => size(all),
+        5 => size(extension_of(whole)),
+        6 | 7 => t.pick(size(whole) + 1),
+        _ => size(whole),
+    }
+    (near + t.pick(6)).saturating_sub(3)
+}
+
+priv fn draw_case(mut t: std.Tape) -> Case {
+    let text = draw_text(mut t)
+    let replacement = REPLACEMENTS[t.pick(REPLACEMENTS.len())].clone()
+    let max = draw_max(mut t, text, replacement)
+    Case { text, replacement, max }
+}
+
+/// Records which edges `c` is on. `assert_all` fails if one of them is never reached.
+priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
+    let raw = points_of(c.text)
+    let replacement = points_of(c.replacement)
+    if replacement.any(is_banned) {
+        edges.sometimes("replacement: forbidden", true)
+        edges.sometimes("replacement: forbidden and not needed", !raw.any(is_banned))
+        return
+    }
+    let all = replaced(c.text, c.replacement)
+    let whole = trimmed(all.clone())
+    let name = limited(whole, c.max)
+    let extension = extension_of(whole)
+    let stem_size = size(whole) - size(extension)
+    let is_cut = size(whole) > c.max
+    let trimmed_size = size(all) - size(whole)
+
+    edges.sometimes("limit: 0", c.max == 0 && !whole.is_empty())
+    edges.sometimes("limit: u64.MAX", c.max == std.u64.MAX)
+    for n in 0u64..3 { edges.sometimes("limit: $n bytes more than the name", c.max == size(whole) + n) }
+    for n in 1u64..3 { edges.sometimes("limit: $n bytes less than the name", is_cut && c.max + n == size(whole)) }
+    edges.sometimes("limit: 1000 bytes less than the name", is_cut && size(whole) >= c.max + 1000)
+    edges.sometimes("limit: only the replacement makes it too long", is_cut && c.text.len() <= c.max)
+    edges.sometimes("limit: only the replacement makes it fit", !is_cut && c.text.len() > c.max && trimmed_size == 0)
+
+    edges.sometimes("end: only the trimmed part is too long", !is_cut && size(all) > c.max && !whole.is_empty())
+    if trimmed_size >= 1000 && !whole.is_empty() {
+        edges.sometimes("end: 1000 bytes trimmed, the rest just fits", c.max == size(whole))
+        edges.sometimes("end: 1000 bytes trimmed, the rest is 1 byte too long", is_cut && c.max + 1 == size(whole))
+    }
+    if !raw.is_empty() && is_banned(raw[raw.len() - 1]) && !replacement.is_empty() && ends_open(replacement) {
+        edges.sometimes("end: a part of the replacement is trimmed", !trimmed(replacement.clone()).is_empty())
+        edges.sometimes("end: 1000 bytes of replacements are trimmed", trimmed_size >= 1000)
+    }
+
+    let keeps = is_cut && !extension.is_empty() && name.len() > extension.len() && extension_of(name) == extension
+    // Room for the extension and any character before it.
+    let has_room = is_cut && c.max >= size(extension) + 4
+    let has_space = extension.contains(' ')
+    let has_replacement = !replacement.is_empty() && extension_of(raw).any(is_banned)
+    for n in [15u64, 16, 17] {
+        edges.sometimes("extension: $n bytes", has_room && size(extension) == n && !has_space)
+    }
+    edges.sometimes("extension: has a space", has_room && size(extension) <= 16 && has_space)
+    edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
+    edges.sometimes("extension: has a replacement", keeps && has_replacement)
+    edges.sometimes("extension: starts in a replacement", keeps && has_replacement && replacement.contains('.'))
+    edges.sometimes("extension: on both sides of the limit", keeps && stem_size < c.max)
+    edges.sometimes("extension: starts at the limit", keeps && stem_size == c.max)
+    edges.sometimes("extension: 1000 bytes after the limit", keeps && stem_size >= c.max + 1000)
+    edges.sometimes("extension: 1000 bytes trimmed after it", keeps && trimmed_size >= 1000)
+    edges.sometimes("extension: as long as the limit", is_cut && size(extension) == c.max && stem_size > 0)
+    let is_kind_to_keep = !extension.is_empty() && size(extension) <= 16 && !has_space
+    edges.sometimes("extension: the character before it does not fit", is_cut && !keeps && is_kind_to_keep && stem_size > 0 && size(extension) < c.max)
+
+    edges.sometimes("empty: no text", raw.is_empty())
+    edges.sometimes("empty: only dots and spaces", whole.is_empty() && !all.is_empty())
+    edges.sometimes("empty: only forbidden characters", all.is_empty() && !raw.is_empty())
+
+    if is_device_name(name) {
+        let long = underscored(name)
+        let again = limited(long, c.max)
+        let ends = extension_of(name)
+        let is_long = size(long) > c.max
+        edges.sometimes("device: has an extension", !extension.is_empty() && !is_cut)
+        edges.sometimes("device: dots or spaces are trimmed", trimmed_size > 0)
+        edges.sometimes("device: only after the cut", !is_device_name(whole))
+        edges.sometimes("device: only after the replacement", !is_device_name(raw) && !is_cut)
+        edges.sometimes("device: the `_` just fits", size(long) == c.max)
+        edges.sometimes("device: cut again", is_long && ends.is_empty())
+        edges.sometimes("device: cut again before the extension", is_long && !ends.is_empty() && extension_of(again) == ends)
+        edges.sometimes("device: trimmed again", is_long && extension_of(again) != ends && ends_open(shortened(long.clone(), c.max)))
+    }
+
+    if is_cut {
+        let first = width(whole[0])
+        edges.sometimes("cut: dots and spaces before it", !keeps && !name.is_empty() && size(name) + 4 <= c.max)
+        edges.sometimes("cut: only dots and spaces fit", name.is_empty() && first <= c.max)
+        edges.sometimes("cut: the first character does not fit", c.max > 0 && first > c.max)
+        // The first character that does not fit, and the bytes that are left for it.
+        let left = if keeps { c.max - size(extension) } else { c.max }
+        for p in whole {
+            if width(p) > left {
+                edges.reachable("cut: $left bytes left for a character of ${width(p)}")
+                break
+            }
+            left -= width(p)
+        }
+    }
+}
+
+test "clean follows the rules of the README" {
+    let edges = verify.ReachTracker.new()
+    for width in 1u64..=4 {
+        for left in 0..width { edges.expect(.Reachable, "cut: $left bytes left for a character of $width") }
+    }
+    verify.property(seed: 1, trials: 10_000) { mut t =>
+        let c = draw_case(mut t)
+        note_edges(mut edges, c)
+        t.show("case", c)
+        t.show("clean", cleaned(c))
+        t.show("model", model(c))
+        cleaned(c) == model(c)
+    }
+    edges.assert_all()
+}
+
+/// The rule that `name` breaks, or an empty text. It says what a name must be and not how to get
+/// it, so it is also a check of the model.
+priv fn broken_rule(name: str, max: u64) -> str {
+    let points = points_of(name)
+    if points.is_empty() { return "empty" }
+    if name.len() > max { return "too long" }
+    if ends_open(points) { return "a dot or a space at the end" }
+    if points.any(is_banned) { return "a forbidden character" }
+    if is_device_name(points) { return "a device name" }
+    ""
+}
+
+test "a name comes back unchanged exactly if it follows the rules, and each result does" {
+    let edges = verify.ReachTracker.new()
+    verify.property(seed: 2, trials: 10_000) { mut t =>
+        let c = draw_case(mut t)
+        t.show("case", c)
+        t.show("clean", cleaned(c))
+        t.show("broken rule", broken_rule(c.text, c.max))
+        match cleaned(c) {
+            .Ok(name) => {
+                let is_same = name == c.text
+                edges.sometimes("a valid name", is_same)
+                edges.sometimes("another name", !is_same)
+                let again = cleaned(Case { text: name.clone(), replacement: c.replacement.clone(), max: c.max })
+                t.show("clean again", again)
+                broken_rule(name, c.max).is_empty() && again == .Ok(name)
+                    && is_same == broken_rule(c.text, c.max).is_empty()
+            }
+            .Err(e) => e == .InvalidReplacement || !broken_rule(c.text, c.max).is_empty(),
+        }
+    }
+    edges.assert_all()
+}
+
+priv fn assert_same(c: Case) needs { std.test.Asserts } {
+    if cleaned(c) != model(c) { std.test.fail_msg("$c: ${cleaned(c)}, but the model says ${model(c)}") }
+}
+
+test "short texts with every limit" {
+    let parts = ["a", ".", " ", "/", "é", "字", "😀", "con"]
+    // Each number below 9^4 stands for up to four parts. The digit 0 is no part.
+    for number in 0u64..9 * 9 * 9 * 9 {
+        let text = ""
+        let rest = number
+        while rest > 0 {
+            if rest % 9 > 0 { text.push(parts[rest % 9 - 1]) }
+            rest /= 9
+        }
+        for replacement in ["_", "", ".", " .é", "n"] {
+            for max in 0..size(replaced(text, replacement)) + 2 {
+                assert_same(Case { text: text.clone(), replacement: replacement.clone(), max })
+            }
+        }
+    }
+}
+
+test "every character, in a name and in the replacement" {
+    for code in 0u32..0x110000 {
+        // The surrogates are no characters.
+        if code >= 0xd800 && code <= 0xdfff { continue }
+        let c = std.text.from_scalar(code)
+        let text = "a${c}b"
+        if is_banned(code) {
+            assert clean(text)? == "a_b"
+            assert (try clean("a", replacement: c)).err() == .Some(.InvalidReplacement)
+        } else {
+            assert clean(text)? == text
+            // Every 64th is enough above the first plane, and keeps the test fast.
+            if code < 0x10000 || code % 64 == 0 { assert clean("a/", replacement: c)?.starts_with("a") }
+        }
+    }
+}
+
+test "one special character at each place of a name" {
+    for len in 0u64..70 {
+        for at in 0..=len {
+            for special in ["/", "\0", "\u{7f}", "\u{9f}", "\u{ffff}", "é", "\u{fffd}", ".", " "] {
+                assert_same(Case { text: "${"x".repeat(at)}$special${"x".repeat(len - at)}", replacement: "_", max: 255 })
+            }
+        }
+    }
+}
+
+test "every device name in every case" {
+    for device in device_names() {
+        let points = points_of(device)
+        for mask in 0u64..1 << points.len() {
+            let name = ""
+            for i in 0..points.len() {
+                let is_upper = (mask >> i) & 1 == 1 && points[i] >= 'a' && points[i] <= 'z'
+                name.push_scalar(if is_upper { points[i] - 32 } else { points[i] })
+            }
+            for end in ["", ".txt", " .txt", ". .x", "..tar.gz"] {
+                assert clean("$name$end")? == "_$name$end"
+                assert clean("${name}_$end")? == "${name}_$end"
+                assert clean("_$name$end")? == "_$name$end"
+            }
+            assert clean("$name . ")? == "_$name"
+        }
+    }
+}
+
+test "the filesystem accepts the names and lists them unchanged" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bsafe_filename")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let t = std.tape.fresh(3)
+        let created: u64 = 0
+        for _ in 0u64..1000 {
+            let c = draw_case(mut t)
+            // A longer name is no use here, because the filesystem refuses it.
+            let .Ok(name) = cleaned(Case { max: std.num.min(c.max, 255), ..c }) else { continue }
+            let path = dir.join(name)?
+            std.sys.Fs.close(std.sys.Fs.open(path, .CreateNew)?)?
+            let entries = std.sys.Fs.list(dir.path())?
+            assert entries.len() == 1
+            assert entries[0].name == name
+            std.sys.Fs.remove(path)?
+            created += 1
+        }
+        assert created > 500
+    }
+}
