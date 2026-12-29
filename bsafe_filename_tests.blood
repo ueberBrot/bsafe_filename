@@ -131,6 +131,14 @@ test "a long text and a long replacement need little memory" {
     }
 }
 
+test "a short text needs little memory if there is no limit" {
+    for text in ["a", "a/b", "a\u{ffff}b"] {
+        let before = std.perf.heap_bytes()
+        let _ = clean(text, replacement: "é", max_bytes: std.u64.MAX)?
+        assert std.perf.heap_bytes() - before < 1000
+    }
+}
+
 test "an extension that leaves no room for the name is cut too" {
     assert clean("name.txt", max_bytes: 5)? == "n.txt"
     assert clean("name.txt", max_bytes: 4)? == "name"
