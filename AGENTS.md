@@ -1,4 +1,4 @@
-# Working on safe_filename
+# Working on bsafe_filename
 
 This is a Blood package (`package.blood` and `.blood` files). Read `.agents/skills/blood/SKILL.md` before you change Blood code. `blood guide list` shows the topics of the built-in guide.
 

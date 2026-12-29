@@ -1,4 +1,4 @@
-namespace safe_filename
+namespace bsafe_filename
 
 /// The error of a call that must fail.
 priv fn failure(text: str, options: Options = .{}) -> Option<Error> {

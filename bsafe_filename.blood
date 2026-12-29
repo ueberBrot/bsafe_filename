@@ -1,5 +1,5 @@
 /// Turns any text into one filename that is valid on Windows, Linux and macOS.
-namespace safe_filename
+namespace bsafe_filename
 
 pub struct Options {
     /// Written in place of each forbidden character. Can be empty.

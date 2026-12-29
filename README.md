@@ -1,11 +1,11 @@
-# safe_filename
+# bsafe_filename
 
 A Blood library that turns any text into one filename that is valid on Windows, Linux and macOS. Use it for names that come from users, page titles or other systems. The result does not depend on the system that runs the code.
 
 ## Install
 
 ```sh
-blood pkg add github:ueberBrot/blood-safe-filename@v0.1.0 --name safe_filename
+blood pkg add github:ueberBrot/bsafe_filename@v0.1.0
 ```
 
 The library needs no capabilities and has no dependencies. It is tested with Blood 0.0.26 on macOS and Linux. The Windows rules come from the Blood compiler and [Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) and are not tested on Windows.
@@ -18,13 +18,13 @@ This is [`examples/basic_tests.blood`](examples/basic_tests.blood).
 namespace examples.basic
 
 test "name a download after its title" {
-    assert safe_filename.clean("Q3 report: draft/final?.pdf")? == "Q3 report_ draft_final_.pdf"
-    assert safe_filename.clean("a/b", replacement: "-")? == "a-b"
+    assert bsafe_filename.clean("Q3 report: draft/final?.pdf")? == "Q3 report_ draft_final_.pdf"
+    assert bsafe_filename.clean("a/b", replacement: "-")? == "a-b"
 }
 
 test "choose a name when nothing is left" {
-    let name = safe_filename.clean("..") catch {
-        safe_filename.Error.Empty => "unnamed",
+    let name = bsafe_filename.clean("..") catch {
+        bsafe_filename.Error.Empty => "unnamed",
         e => fail e,
     }
     assert name == "unnamed"
