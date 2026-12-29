@@ -200,7 +200,9 @@ test "the limit counts bytes and never cuts a character" {
     assert clean("a".repeat(256))? == "a".repeat(255)
     assert clean("字".repeat(100))? == "字".repeat(85)
     assert clean("😀".repeat(100))? == "😀".repeat(63)
-    assert clean("abcd", max_bytes: 3)? == "abc"
+    for max in 1u64..=4 {
+        assert clean("abcd", max_bytes: max)? == "abcd"[..max]
+    }
     assert clean("a".repeat(300), max_bytes: 1000)? == "a".repeat(300)
 }
 

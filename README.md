@@ -49,7 +49,7 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error }
 - `Error.Empty`: nothing is left. Examples are an empty text, `..`, a `max_bytes` that is too small for the first character, or a cut that leaves only dots and spaces. The library does not choose a name for you.
 - `Error.InvalidReplacement`: `replacement` contains a forbidden character. This fails even if the text needs no replacement.
 
-If you clean a result again with the same options, it does not change. A name that already follows the rules also stays the same. So a name is valid if `clean` returns it unchanged, and not valid if `clean` changes it or fails with `Error.Empty`.
+If you clean a result again with the same options, it does not change. A name that already follows the rules also stays the same. So a name follows the rules if `clean` returns it unchanged, and breaks them if `clean` changes it or fails with `Error.Empty`.
 
 ## Limits
 
