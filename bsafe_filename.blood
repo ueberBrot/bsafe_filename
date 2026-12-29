@@ -51,26 +51,59 @@ priv const MAX_EXTENSION: u64 = 16
 /// character.
 pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
     let max = options.max_bytes
-    if options.replacement != "_" && find_forbidden(options.replacement, 0) < options.replacement.len() {
-        fail Error.InvalidReplacement
-    }
+    let replacement: view str = options.replacement
+    if replacement != "_" && has_forbidden(replacement) { fail Error.InvalidReplacement }
     let whole: view str = text[..trimmed_len(text)]
     if whole.is_empty() { fail Error.Empty }
     let is_long = whole.len() > max
     let found = if is_long { search_ends(whole, max) } else { search(whole) }
-    // Most names have nothing to replace, and then the result is the only copy.
-    let name = if found != .Nothing {
-        replace_and_shorten(whole, options, found)?
-    } else if is_long {
-        joined(whole, cut(whole, max)?)
-    } else if whole.len() < text.len() {
-        whole.to_owned()
+    if found == .Nothing && !is_long {
+        if is_device(whole) { return shorten("_$whole", max)? }
+        // Most names end here. The result is the only copy.
+        return if whole.len() < text.len() { whole.to_owned() } else { text.clone() }
+    }
+    let name = if found == .Ascii && !is_long && whole.len() <= 64 && replacement.len() == 1 {
+        swap_short(whole, replacement.byte(0))?
     } else {
-        text.clone()
+        change(whole, options, found)?
     }
     // The cut can create a device name, so this check comes after it.
-    if is_device(name) { name = shorten("_$name", max)? }
-    name
+    if is_device(name) { shorten("_$name", max)? } else { name }
+}
+
+/// The result before the check for device names, if `name` needs a replacement or a cut.
+@inline(never)
+priv fn change(name: str, options: Options, found: Found) -> str fails { Error } {
+    let max = options.max_bytes
+    if found == .Nothing { return joined(name, cut(name, max)?) }
+    let replacement: [u8] = options.replacement
+    if found == .Ascii && replacement.len() == 1 && (name.len() <= max || !OPEN.contains(replacement[0])) {
+        // One byte in place of one byte moves nothing. So the cut is the same before the replacement,
+        // except for a dot or a space.
+        let parts = cut(name, max)?
+        if parts.stem >= 16 {
+            let result = swap(joined(name, parts), replacement[0])
+            return if OPEN.contains(replacement[0]) { shorten(result, max)? } else { result }
+        }
+    }
+    change_length(name, options, found)?
+}
+
+/// `change` for a replacement that can change the length of the name.
+@inline(never)
+priv fn change_length(name: str, options: Options, found: Found) -> str fails { Error } {
+    let max = options.max_bytes
+    let end = if name.len() > max { kept_len(name, options.replacement) } else { name.len() }
+    if end < name.len() {
+        // The result is the same without the end that goes away.
+        if end == 0 { fail Error.Empty }
+        let rest: view str = name[..end]
+        return change(rest, options, if end > max { search_ends(rest, max) } else { search(rest) })?
+    }
+    if found == .Ascii && options.replacement.len() <= 16 {
+        if replace_short(name, options.replacement, max) is .Some(result) { return result }
+    }
+    shorten(replace_forbidden(name, options), max)?
 }
 
 /// What `search` found in a text.
@@ -84,22 +117,17 @@ priv enum Found {
     Longer,
 }
 
+@inline(always)
 priv fn search(text: str) -> Found {
     let bytes: [u8] = text
-    let hits = std.simd.boolx16.splat(false)
-    let c2 = std.simd.boolx16.splat(false)
-    let highest = std.simd.u8x16.splat(0)
+    let seen = std.simd.u8x16.splat(0)
     let at: u64 = 0
     while at < bytes.len() {
-        let block = std.simd.u8x16.load_tail(bytes, at, 'a')
-        hits = hits | ascii_hits(block)
-        c2 = c2 | (block == 0xc2)
-        highest = std.simd.u8x16.max(highest, block)
+        seen = seen | classes(std.simd.u8x16.load_tail(bytes, at, 'a'))
         at += 16
     }
-    // The longer ones start with 0xc2, or with 0xef to 0xf4. Few names have such a byte.
-    if (c2 | (highest >= 0xef)).any() && has_longer_hit(bytes) { return .Longer }
-    if hits.any() { .Ascii } else { .Nothing }
+    if ((seen & LONGER_CLASSES) != 0).any() && has_longer_hit(bytes) { return .Longer }
+    if ((seen & ~LONGER_CLASSES) != 0).any() { .Ascii } else { .Nothing }
 }
 
 /// `search` for a name that is longer than `max`. It looks only at what the result can contain: the
@@ -114,72 +142,104 @@ priv fn search_ends(name: str, max: u64) -> Found {
     if end == .Nothing { start } else { end }
 }
 
-@inline(never)
-priv fn replace_and_shorten(name: str, options: Options, found: Found) -> str fails { Error } {
-    let max = options.max_bytes
-    let replacement: [u8] = options.replacement
-    if found == .Ascii {
-        // `_` or `-` in place of a forbidden byte moves nothing, and is no dot or space. So the cut is
-        // the same before the replacement.
-        if replacement.len() == 1 && !OPEN.contains(replacement[0]) {
-            if swap(name, cut(name, max)?, replacement[0]) is .Some(result) { return result }
-        }
-        if replacement.len() <= 16 && name.len() <= std.num.min(max, 256) {
-            if replace_short(name, replacement) is .Some(result) { return shorten(result, max)? }
-        }
-    }
-    shorten(replace_forbidden(name, options), max)?
+priv fn has_forbidden(replacement: str) -> bool {
+    // Most replacements have none of these bytes.
+    if SUSPECTS.find_first(replacement, 0).is_none() { return false }
+    find_forbidden(replacement, 0) < replacement.len()
 }
 
-/// The result for a replacement of one byte: `parts` of `name`, with `replacement` in place of each
-/// forbidden byte. `None` can't happen, because the change of whole characters keeps the text valid.
-priv fn swap(name: [u8], parts: Parts, replacement: u8) -> Option<str> {
-    let len = parts.stem + name.len() - parts.extension
-    // The last block can write up to 16 bytes too much.
-    if len <= 256 {
-        // The stack is faster, and a short name needs no heap at all.
-        let out: [u8; 272] = [0; 272]
-        swap_into(mut out, name, parts, replacement)
-        return (try std.text.from_utf8_slice(out[..len])).ok()
-    }
-    let out = std.bytes.Bytes.zeroed(len + 16)
-    swap_into(mut out.slice_mut(0, len + 16), name, parts, replacement)
-    out.truncate(len)
-    (try std.bytes.Bytes.into_str(move out)).ok()
-}
-
-@inline(always)
-priv fn swap_into(mut out: [u8], name: [u8], parts: Parts, replacement: u8) {
+/// `name` with `replacement` in place of each forbidden byte. `name` has at least 16 bytes. It is changed in
+/// place, so there is no second copy.
+priv fn swap(move name: str, replacement: u8) -> str {
+    let len = name.len()
+    let out = name.into_bytes()
+    let bytes = out.slice_mut(0, len)
+    // The last block starts early, so that it ends with the name.
+    let last = std.simd.u8x16.load(bytes, len - 16)
     let at: u64 = 0
-    while at < parts.stem {
-        swap_block(mut out, at, name, at, replacement)
+    while at < len - 16 {
+        swap_block(std.simd.u8x16.load(bytes, at), mut bytes, at, replacement)
         at += 16
     }
-    // An extension has at most 16 bytes. It overwrites what the last block of the stem wrote too much.
-    if parts.extension < name.len() { swap_block(mut out, parts.stem, name, parts.extension, replacement) }
+    swap_block(last, mut bytes, len - 16, replacement)
+    // It can't fail, because the change of whole characters keeps the text valid.
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+/// `swap` for a name of at most 64 bytes. It also removes the dots and spaces at the end. The stack is
+/// faster here, and a result of up to 23 bytes needs no heap at all.
+priv fn swap_short(name: [u8], replacement: u8) -> str fails { Error } {
+    let len = name.len()
+    let out: [u8; 64] = [0; 64]
+    if len < 16 {
+        swap_block(std.simd.u8x16.load_tail(name, 0, 0), mut out, 0, replacement)
+    } else {
+        let at: u64 = 0
+        while at < len - 16 {
+            swap_block(std.simd.u8x16.load(name, at), mut out, at, replacement)
+            at += 16
+        }
+        swap_block(std.simd.u8x16.load(name, len - 16), mut out, len - 16, replacement)
+    }
+    len = trimmed_len(out[..len])
+    if len == 0 { fail Error.Empty }
+    std.text.from_utf8_slice(out[..len]) ?? ""
 }
 
 @inline(always)
-priv fn swap_block(mut out: [u8], to: u64, name: [u8], from: u64, replacement: u8) {
-    let block = std.simd.u8x16.load_tail(name, from, 0)
-    std.simd.u8x16.store(std.simd.u8x16.select(ascii_hits(block), std.simd.u8x16.splat(replacement), block), mut out, to)
+priv fn swap_block(block: simd<u8, 16>, mut out: [u8], at: u64, replacement: u8) {
+    std.simd.u8x16.store(std.simd.u8x16.select(ascii_hits(block), std.simd.u8x16.splat(replacement), block), mut out, at)
 }
 
-/// `name` with its forbidden bytes replaced. `replacement` has at most 16 bytes. `None` if the result is
-/// too long for the stack.
-priv fn replace_short(name: [u8], replacement: [u8]) -> Option<str> {
-    let out: [u8; 272] = [0; 272]
-    let len: u64 = 0
+/// The result, if all forbidden characters have one byte and `replacement` has at most 16 bytes. It is put
+/// together on the stack, from the start of the replaced name and the extension of `name`. `None` if that is
+/// not enough, for example for a result of more than 256 bytes.
+@inline(never)
+priv fn replace_short(name: [u8], replacement: [u8], max: u64) -> Option<str> {
+    let out: [u8; 288] = [0; 288]
+    let limit = std.num.min(max, 256)
+    let (len, read) = replace_into(mut out, name, replacement, limit)
+    // `search_ends` did not look at all bytes after `max`. The last character can end 3 bytes later.
+    if read > max && has_longer_hit(name[max..std.num.min(read + 3, name.len())]) { return .None }
+    if len <= limit {
+        let end = trimmed_len(out[..len])
+        return if end == 0 { .None } else { (try std.text.from_utf8_slice(out[..end])).ok() }
+    }
+    if max > limit || name.len() < 16 { return .None }
+    // The replaced name is too long. It keeps the extension of `name` if nothing in there is replaced.
+    let extension = extension_len(name, max)
+    let end_hits = ascii_hits(std.simd.u8x16.load(name, name.len() - 16)).bitmask()
+    let same = if extension == 0 { MAX_EXTENSION } else { extension }
+    if end_hits >> (16 - same).to_u32() != 0 { return .None }
+    let stem = char_start(out, max - extension)
+    if extension == 0 { stem = skip_back(out, stem, OPEN) }
+    if stem == 0 { return .None }
+    std.simd.u8x16.store(std.simd.u8x16.load_tail(name, name.len() - extension, 0), mut out, stem)
+    (try std.text.from_utf8_slice(out[..stem + extension])).ok()
+}
+
+/// Writes `name` with its forbidden bytes replaced to `out`, until that has more than `limit` bytes.
+/// Returns the number of bytes in `out`, and how many bytes of `name` it has read. `out` needs room for
+/// `limit` and 32 bytes more.
+@inline(always)
+priv fn replace_into(mut out: [u8], name: [u8], replacement: [u8], limit: u64) -> (u64, u64) {
     let filler = std.simd.u8x16.load_tail(replacement, 0, 0)
+    let len: u64 = 0
     let at: u64 = 0
-    while at < name.len() {
+    while at < name.len() && len <= limit {
+        let start = at
         let from = at
         let hits = ascii_hits(std.simd.u8x16.load_tail(name, at, 'a')).bitmask()
-        // Each store writes 16 bytes, and the next one overwrites those that are too much. The limits for
-        // `len` leave room for them in `out`.
+        if hits == 0xffff && replacement.is_empty() {
+            // Many forbidden bytes in a row add nothing if they are only removed.
+            at = FORBIDDEN_ASCII.find_first_not(name, at) ?? name.len()
+            continue
+        }
+        at = std.num.min(at + 16, name.len())
+        // Each store writes 16 bytes, and the next one overwrites those that are too much.
         while hits != 0 {
-            if len > 240 { return .None }
-            let hit = at + hits.trailing_zeros().to_u64()
+            if len > limit { return (len, at) }
+            let hit = start + hits.trailing_zeros().to_u64()
             std.simd.u8x16.store(std.simd.u8x16.load_tail(name, from, 0), mut out, len)
             len += hit - from
             std.simd.u8x16.store(filler, mut out, len)
@@ -187,17 +247,17 @@ priv fn replace_short(name: [u8], replacement: [u8]) -> Option<str> {
             from = hit + 1
             hits = hits & (hits - 1)
         }
-        if len > 256 { return .None }
+        if len > limit { break }
         std.simd.u8x16.store(std.simd.u8x16.load_tail(name, from, 0), mut out, len)
-        at += 16
-        len += std.num.min(at, name.len()) - from
+        len += at - from
     }
-    (try std.text.from_utf8_slice(out[..len])).ok()
+    (len, at)
 }
 
 /// `text` with its forbidden characters replaced. If the name is too long, its middle can be missing,
 /// because `shorten` keeps only the start and the extension. So memory does not grow with the length
 /// of `text` times the length of the replacement.
+@inline(never)
 priv fn replace_forbidden(text: str, options: Options) -> str {
     let replacement: view str = options.replacement
     let kept: view str = text[..kept_len(text, replacement)]
@@ -248,10 +308,13 @@ priv fn push_replaced(mut name: str, text: str, replacement: str, max: u64) -> u
     while at < text.len() && name.len() < max {
         let next = at + std.text.scalar_len(text.byte(at))
         if is_forbidden_at(text, at) {
-            name.push(replacement)
-            // Many forbidden bytes in a row add nothing if they are only removed.
-            let is_run = replacement.is_empty() && next == at + 1
-            at = if is_run { FORBIDDEN_ASCII.find_first_not(text, next) ?? text.len() } else { next }
+            at = next
+            if replacement.is_empty() {
+                // Many forbidden characters in a row add nothing if they are only removed.
+                while at < text.len() && is_forbidden_at(text, at) { at += std.text.scalar_len(text.byte(at)) }
+            } else {
+                name.push(replacement)
+            }
             continue
         }
         // The first character can have up to three bytes more than there is room for.
@@ -319,15 +382,25 @@ priv fn has_longer_hit(bytes: [u8]) -> bool {
     hits.any()
 }
 
-// `ByteSet` with 16 bytes at a time: a byte is in the set if the entries for its two halves share a bit.
-priv const NIBBLES: ([u8; 16], [u8; 16]) = FORBIDDEN_ASCII.nibble_luts()
+// The longer characters that can be forbidden start with 0xc2, or with 0xef to 0xf4.
+priv const SUSPECTS: std.bytes.ByteSet = FORBIDDEN_ASCII.union(std.bytes.ByteSet.of([0xc2, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4]))
+priv const NIBBLES: ([u8; 16], [u8; 16]) = SUSPECTS.nibble_luts()
+// The bits of `classes` for the bytes from 0x80 on.
+priv const LONGER_CLASSES: u8 = NIBBLES.1[0xc] | NIBBLES.1[0xe] | NIBBLES.1[0xf]
 
+/// `SUSPECTS.contains` for 16 bytes at a time: a byte is in the set if the entries for its two halves
+/// share a bit. The bits differ for ASCII and for longer characters.
 @inline(always)
-priv fn ascii_hits(block: simd<u8, 16>) -> simd<bool, 16> {
+priv fn classes(block: simd<u8, 16>) -> simd<u8, 16> {
     let (low, high) = NIBBLES
     let low = std.simd.u8x16.swizzle(std.simd.u8x16.from_array(low), block & 15)
     let high = std.simd.u8x16.swizzle(std.simd.u8x16.from_array(high), block >> 4)
-    (low & high) != 0
+    low & high
+}
+
+@inline(always)
+priv fn ascii_hits(block: simd<u8, 16>) -> simd<bool, 16> {
+    (classes(block) & ~LONGER_CLASSES) != 0
 }
 
 /// The bytes of `block` that show a longer character that can be forbidden. `before` is the block before
@@ -360,21 +433,34 @@ priv fn cut(name: str, max: u64) -> Parts fails { Error } {
     let bytes: [u8] = name
     let len = bytes.len()
     if len <= max { return Parts { stem: len, extension: len } }
-    // Look for the last dot. The extension must leave room for a part of the name.
-    for size in 1u64..std.num.min(max, MAX_EXTENSION + 1) {
-        let byte = bytes[len - size]
-        if byte == ' ' { break }
-        if byte == '.' {
-            let stem = name.floor_char_boundary(max - size)
-            if stem == 0 { break }
-            return Parts { stem, extension: len - size }
-        }
+    let size = extension_len(bytes, max)
+    if size > 0 {
+        let stem = char_start(bytes, max - size)
+        if stem > 0 { return Parts { stem, extension: len - size } }
     }
-    let end = name.floor_char_boundary(max)
+    let end = char_start(bytes, max)
     if end == 0 { fail Error.LimitTooSmall }
     let stem = skip_back(bytes, end, OPEN)
     if stem == 0 { fail Error.Empty }
     Parts { stem, extension: len }
+}
+
+/// The length of the last extension of `name`, with its dot. 0 if a cut to `max` bytes does not keep it.
+priv fn extension_len(name: [u8], max: u64) -> u64 {
+    // The extension must leave room for a part of the name.
+    for size in 1u64..std.num.min(max, MAX_EXTENSION + 1) {
+        let byte = name[name.len() - size]
+        if byte == '.' { return size }
+        if byte == ' ' { break }
+    }
+    0
+}
+
+/// The start of the character that the byte at `at` belongs to.
+priv fn char_start(text: [u8], at: u64) -> u64 {
+    let start = at
+    while start > 0 && (text[start] & 0xc0) == 0x80 { start -= 1 }
+    start
 }
 
 priv fn joined(name: str, parts: Parts) -> str {

@@ -470,6 +470,38 @@ test "one special character at each place around a cut" {
     }
 }
 
+test "a long name that gets shorter before the cut" {
+    for max in [20u64, 40, 255, 256, 257] {
+        for count in [1u64, 2, 3, 5, 8, 15, 16, 17, 33] {
+            // The special character is next to the last byte that the cut looks at.
+            for at in max.saturating_sub(6)..max + 20 {
+                for special in ["\u{ffff}", "\u{1fffe}", "\u{85}", "/", "字"] {
+                    let text = "${"/".repeat(count)}${"x".repeat(at)}$special${"y".repeat(30)}"
+                    assert_same(Case { text: text.clone(), replacement: "", max })
+                    assert_same(Case { text: "$text.txt", replacement: "", max })
+                }
+            }
+        }
+    }
+}
+
+test "a long name with a forbidden character near its end" {
+    for replacement in ["", " ", ".", "-", " - ", "b. ", "字", "a.bcdefghijklmno"] {
+        for max in [5u64, 17, 40, 255, 256, 257] {
+            for end in ["", ".txt", ".12345678901234", ".123456789012345", " b", ". c"] {
+                for at in 0u64..22 {
+                    let text = "${"x/".repeat(max / 2 + 12)}${"y".repeat(22 - at)}/${"z".repeat(at)}$end"
+                    assert_same(Case { text: text.clone(), replacement: replacement.clone(), max })
+                    assert_same(Case { text: "$text\u{9f}", replacement: replacement.clone(), max })
+                    // The longer character is near the end only after the `/` went away.
+                    let hidden = "${"x".repeat(max + 40)}.${"z".repeat(at)}\u{ffff}b${"/".repeat(20)}"
+                    assert_same(Case { text: hidden, replacement: replacement.clone(), max })
+                }
+            }
+        }
+    }
+}
+
 test "characters with almost the bytes of a forbidden one" {
     let specials: Vec<str> = []
     for code in [0x7eu32, 0x7f, 0x80, 0x9f, 0xa0, 0xbe, 0xc1, 0x7ff, 0xffe, 0xfff, 0x4ffd, 0x4ffe, 0x4fff, 0xfdbf, 0xfdc0, 0xfdcf, 0xfdd0, 0xfdef, 0xfdf0, 0xfdff, 0xffbe, 0xffbf, 0xfffd, 0xfffe, 0xffff, 0x10ffe, 0x1fffd, 0x1fffe, 0x1ffff, 0x3ff80, 0x3ffbf, 0x10fffd, 0x10fffe, 0x10ffff] {
@@ -493,7 +525,7 @@ test "names and replacements of every length" {
         for last in ["-", "."] {
             let replacement = if size == 0 { "" } else { "${"-".repeat(size - 1)}$last" }
             for count in [1u64, 2, 14, 15, 16, 17, 32] {
-                for total in [16u64, 239, 240, 241, 242, 254, 255, 256, 257, 258, 271, 272, 273] {
+                for total in [15u64, 16, 17, 63, 64, 65, 239, 240, 241, 242, 254, 255, 256, 257, 258, 271, 272, 273] {
                     // `total` is the length of the text, and then the length of the result.
                     for rest in [total.saturating_sub(count), total.saturating_sub(count * size)] {
                         let (x, some) = ("x".repeat(rest), "/".repeat(count))
