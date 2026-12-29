@@ -210,15 +210,15 @@ priv fn draw_case(mut t: std.Tape) -> Case {
     Case { text, replacement, max }
 }
 
-/// Records which edges `c` is on. `assert_all` fails if one of them is never reached.
+/// Records which edges `c` is on. `assert_all` fails if one of them is never reached. It only knows
+/// the edges of calls that ran, so put a condition into the call and not around it.
 priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let raw = points_of(c.text)
     let replacement = points_of(c.replacement)
-    if replacement.any(is_banned) {
-        edges.sometimes("replacement: forbidden", true)
-        edges.sometimes("replacement: forbidden and not needed", !raw.any(is_banned))
-        return
-    }
+    let is_invalid = replacement.any(is_banned)
+    edges.sometimes("replacement: forbidden", is_invalid)
+    edges.sometimes("replacement: forbidden and not needed", is_invalid && !raw.any(is_banned))
+    if is_invalid { return }
     let all = replaced(c.text, c.replacement)
     let whole = trimmed(all.clone())
     let name = limited(whole, c.max)
@@ -241,14 +241,14 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     edges.sometimes("limit: only the replacement makes it fit", !is_cut && c.text.len() > c.max && trimmed_size == 0)
 
     edges.sometimes("end: only the trimmed part is too long", !is_cut && size(all) > c.max && !whole.is_empty())
-    if trimmed_size >= 1000 && !whole.is_empty() {
-        edges.sometimes("end: 1000 bytes trimmed, the rest just fits", c.max == size(whole))
-        edges.sometimes("end: 1000 bytes trimmed, the rest is 1 byte too long", is_cut && c.max + 1 == size(whole))
-    }
-    if !raw.is_empty() && is_banned(raw[raw.len() - 1]) && !replacement.is_empty() && ends_open(replacement) {
-        edges.sometimes("end: a part of the replacement is trimmed", !trimmed(replacement.clone()).is_empty())
-        edges.sometimes("end: 1000 bytes of replacements are trimmed", trimmed_size >= 1000)
-    }
+    let loses_1000 = trimmed_size >= 1000 && !whole.is_empty()
+    edges.sometimes("end: 1000 bytes trimmed, the rest just fits", loses_1000 && c.max == size(whole))
+    edges.sometimes("end: 1000 bytes trimmed, the rest is 1 byte too long", loses_1000 && is_cut && c.max + 1 == size(whole))
+    let ends_banned = !raw.is_empty() && is_banned(raw[raw.len() - 1])
+    let has_open_end = ends_banned && !replacement.is_empty() && ends_open(replacement)
+    let is_partly_trimmed = has_open_end && !trimmed(replacement.clone()).is_empty()
+    edges.sometimes("end: a part of the replacement is trimmed", is_partly_trimmed)
+    edges.sometimes("end: 1000 bytes of replacements are trimmed", has_open_end && trimmed_size >= 1000)
 
     let keeps = is_cut && !extension.is_empty() && name.len() > extension.len() && extension_of(name) == extension
     // Room for the extension and any character before it.
@@ -261,11 +261,8 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     edges.sometimes("extension: has a space", has_room && size(extension) <= 16 && has_space)
     edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
     edges.sometimes("extension: has a replacement", keeps && has_replacement)
-    if !raw.is_empty() && is_banned(raw[raw.len() - 1]) {
-        let trimmed_part = trimmed_size > 0 && !trimmed(replacement.clone()).is_empty()
-        edges.sometimes("extension: ends in a part of the replacement", keeps && trimmed_part)
-        edges.sometimes("extension: 16 bytes, ends in a part of the replacement", keeps && trimmed_part && size(extension) == 16)
-    }
+    edges.sometimes("extension: ends in a part of the replacement", keeps && is_partly_trimmed)
+    edges.sometimes("extension: 16 bytes, ends in a part of the replacement", keeps && is_partly_trimmed && size(extension) == 16)
     edges.sometimes("extension: starts in a replacement", keeps && has_replacement && replacement.contains('.'))
     edges.sometimes("extension: on both sides of the limit", keeps && stem_size < c.max)
     edges.sometimes("extension: starts at the limit", keeps && stem_size == c.max)
@@ -279,26 +276,25 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     edges.sometimes("empty: only dots and spaces", whole.is_empty() && !all.is_empty())
     edges.sometimes("empty: only forbidden characters", all.is_empty() && !raw.is_empty())
 
-    if is_device_name(name) {
-        let long = underscored(name)
-        let again = limited(long, c.max)
-        let ends = extension_of(name)
-        let is_long = size(long) > c.max
-        edges.sometimes("device: has an extension", !extension.is_empty() && !is_cut)
-        edges.sometimes("device: dots or spaces are trimmed", trimmed_size > 0)
-        edges.sometimes("device: only after the cut", !is_device_name(whole))
-        edges.sometimes("device: only after the replacement", !is_device_name(raw) && !is_cut)
-        edges.sometimes("device: the `_` just fits", size(long) == c.max)
-        edges.sometimes("device: cut again", is_long && ends.is_empty())
-        edges.sometimes("device: cut again before the extension", is_long && !ends.is_empty() && extension_of(again) == ends)
-        edges.sometimes("device: trimmed again", is_long && extension_of(again) != ends && ends_open(shortened(long.clone(), c.max)))
-    }
+    let is_device = is_device_name(name)
+    let long = underscored(name)
+    let again = limited(long, c.max)
+    let ends = extension_of(name)
+    let is_long = size(long) > c.max
+    edges.sometimes("device: has an extension", is_device && !extension.is_empty() && !is_cut)
+    edges.sometimes("device: dots or spaces are trimmed", is_device && trimmed_size > 0)
+    edges.sometimes("device: only after the cut", is_device && !is_device_name(whole))
+    edges.sometimes("device: only after the replacement", is_device && !is_device_name(raw) && !is_cut)
+    edges.sometimes("device: the `_` just fits", is_device && size(long) == c.max)
+    edges.sometimes("device: cut again", is_device && is_long && ends.is_empty())
+    edges.sometimes("device: cut again before the extension", is_device && is_long && !ends.is_empty() && extension_of(again) == ends)
+    edges.sometimes("device: trimmed again", is_device && is_long && extension_of(again) != ends && ends_open(shortened(long.clone(), c.max)))
 
+    let first = if is_cut { width(whole[0]) } else { 0 }
+    edges.sometimes("cut: dots and spaces before it", is_cut && !keeps && !name.is_empty() && size(name) + 4 <= c.max)
+    edges.sometimes("cut: only dots and spaces fit", is_cut && name.is_empty() && first <= c.max)
+    edges.sometimes("cut: the first character does not fit", c.max > 0 && first > c.max)
     if is_cut {
-        let first = width(whole[0])
-        edges.sometimes("cut: dots and spaces before it", !keeps && !name.is_empty() && size(name) + 4 <= c.max)
-        edges.sometimes("cut: only dots and spaces fit", name.is_empty() && first <= c.max)
-        edges.sometimes("cut: the first character does not fit", c.max > 0 && first > c.max)
         // The first character that does not fit, and the bytes that are left for it.
         let left = if keeps { c.max - size(extension) } else { c.max }
         for p in whole {
@@ -350,11 +346,12 @@ test "a name comes back unchanged exactly if it follows the rules, and each resu
         t.show("case", c)
         t.show("clean", cleaned(c))
         t.show("broken rule", broken_rule(c.text, c.max))
-        match cleaned(c) {
+        let result = cleaned(c)
+        let is_same = result == .Ok(c.text.clone())
+        edges.sometimes("a valid name", is_same)
+        edges.sometimes("another name", result.is_ok() && !is_same)
+        match result {
             .Ok(name) => {
-                let is_same = name == c.text
-                edges.sometimes("a valid name", is_same)
-                edges.sometimes("another name", !is_same)
                 let again = cleaned(Case { text: name.clone(), replacement: c.replacement.clone(), max: c.max })
                 t.show("clean again", again)
                 broken_rule(name, c.max).is_empty() && again == .Ok(name)

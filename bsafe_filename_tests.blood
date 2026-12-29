@@ -87,7 +87,7 @@ test "a limit below the first character is another error" {
 }
 
 test "an error says what is wrong and how to fix it" {
-    assert "${Error.Empty}" == "only dots, spaces or nothing at all is left of the text; use a fallback name"
+    assert "${Error.Empty}" == "only dots, spaces or nothing at all is left of the text within max_bytes; use a fallback name"
     assert "${Error.LimitTooSmall}" == "max_bytes is too small for the first character; use 4 or more"
     assert "${Error.InvalidReplacement}" == "replacement contains a forbidden character; do not use / \\ < > : \" | ? *, control characters or noncharacters"
 }

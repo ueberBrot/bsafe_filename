@@ -22,7 +22,7 @@ pub enum Error {
 impl std.Show for Error {
     fn show(x: Error, mut s: str) {
         s.push(match x {
-            .Empty => "only dots, spaces or nothing at all is left of the text; use a fallback name",
+            .Empty => "only dots, spaces or nothing at all is left of the text within max_bytes; use a fallback name",
             .LimitTooSmall => "max_bytes is too small for the first character; use 4 or more",
             .InvalidReplacement => "replacement contains a forbidden character; do not use / \\ < > : \" | ? *, control characters or noncharacters",
         })
