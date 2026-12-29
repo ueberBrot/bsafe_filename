@@ -8,7 +8,7 @@ A Blood library that turns any text into one filename that is valid on Windows, 
 blood pkg add github:ueberBrot/blood-safe-filename@v0.1.0 --name safe_filename
 ```
 
-The library needs no capabilities and has no dependencies. It is tested with Blood 0.0.26 on macOS and Linux. The Windows rules come from [Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) and are not tested on Windows.
+The library needs no capabilities and has no dependencies. It is tested with Blood 0.0.26 on macOS and Linux. The Windows rules come from the Blood compiler and [Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) and are not tested on Windows.
 
 ## Example
 
@@ -42,7 +42,7 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error }
 1. `replacement` replaces each forbidden character. The default is `_`, and it can be empty. Forbidden are `/ \ < > : " | ? *`, the control characters U+0000 to U+001F and U+007F to U+009F, and the Unicode noncharacters, such as U+FFFF. macOS refuses noncharacters.
 2. Dots and spaces at the end are removed.
 3. A name longer than `max_bytes` is cut. The default is 255 bytes of UTF-8. The cut never splits a code point. The last extension stays if it has no spaces, has at most 16 bytes with its dot, and leaves room for a part of the name. After the cut, rule 2 applies again.
-4. A Windows device name gets a `_` in front, also if it has an extension: `nul.txt` becomes `_nul.txt`. The names are `CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, the `COM` and `LPT` names with `¹`, `²` or `³`, `CONIN$` and `CONOUT$`. Case does not matter. If the name is now too long, rule 3 applies again.
+4. A Windows device name gets a `_` in front, also if it has an extension: `nul.txt` becomes `_nul.txt`. The names are those that the Blood compiler reserves: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `CLOCK$`, `COM0` to `COM9`, `LPT0` to `LPT9`, and the `COM` and `LPT` names with `¹`, `²` or `³`. Case does not matter. If the name is now too long, rule 3 applies again.
 
 `clean` has two errors:
 

@@ -19,12 +19,11 @@ pub enum Error {
 // The longest extension to keep when a name is cut, in bytes and with its dot.
 priv const MAX_EXTENSION: u64 = 16
 
-// https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
-// `CONIN$` and `CONOUT$` are not in that list, but `CreateFile` opens the console for them.
-priv const DEVICES: [str; 30] = [
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
-    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
+// The same names as in the Blood compiler, `compiler/drive_core/workspace/pkg_name.blood`.
+priv const DEVICES: [str; 33] = [
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$",
+    "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
+    "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
 ]
 
 /// Returns `text` as one filename that is valid on Windows, Linux and macOS. The result does not
@@ -88,11 +87,7 @@ priv fn shorten(name: str, max: u64) -> str {
 
 /// The length of `name` without the dots and spaces at its end.
 priv fn trimmed_len(name: str) -> u64 {
-    let end = name.len()
-    while end > 0 && (name.byte(end - 1) == '.' || name.byte(end - 1) == ' ') {
-        end -= 1
-    }
-    end
+    name.rskip_bytes(name.len(), { b => b == '.' || b == ' ' })
 }
 
 /// Windows ignores the case, everything after the first dot, and spaces before that dot.

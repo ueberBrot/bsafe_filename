@@ -163,7 +163,7 @@ test "dots and spaces at the end are removed" {
 }
 
 test "device names get an underscore" {
-    for device in ["CON", "PRN", "AUX", "NUL", "CONIN$$", "CONOUT$$"] {
+    for device in ["CON", "PRN", "AUX", "NUL", "CONIN$$", "CONOUT$$", "CLOCK$$", "COM0", "LPT0"] {
         assert clean(device)? == "_$device"
         assert clean(device.lower())? == "_${device.lower()}"
     }
@@ -178,7 +178,7 @@ test "device names get an underscore" {
 }
 
 test "names that only look like device names stay as they are" {
-    for name in ["CONSOLE", "COM", "COM0", "COM10", "COM⁴", "LPT", "a.con", "con-1", "_con", " con", "nul_.txt", "CONIN"] {
+    for name in ["CONSOLE", "COM", "COM10", "COM⁴", "LPT", "a.con", "con-1", "_con", " con", "nul_.txt", "CONIN"] {
         assert clean(name)? == name
     }
 }
