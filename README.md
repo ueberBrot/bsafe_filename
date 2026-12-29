@@ -44,12 +44,13 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error }
 3. A name longer than `max_bytes` is cut. The default is 255 bytes of UTF-8. The cut never splits a code point. The last extension stays if it has no spaces, has at most 16 bytes with its dot, and leaves room for a part of the name. After the cut, rule 2 applies again.
 4. A Windows device name gets a `_` in front, also if it has an extension: `nul.txt` becomes `_nul.txt`. The names are those that the Blood compiler reserves: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `CLOCK$`, `COM0` to `COM9`, `LPT0` to `LPT9`, and the `COM` and `LPT` names with `¹`, `²` or `³`. Case does not matter. If the name is now too long, rule 3 applies again.
 
-`clean` has two errors:
+`clean` has three errors. Print one to see how to fix it.
 
-- `Error.Empty`: nothing is left. Examples are an empty text, `..`, a `max_bytes` that is too small for the first character, or a cut that leaves only dots and spaces. The library does not choose a name for you.
+- `Error.Empty`: nothing is left. Examples are an empty text, `..`, or a cut that leaves only dots and spaces. The library does not choose a name for you.
+- `Error.LimitTooSmall`: the first character does not fit in `max_bytes`. This can't happen if `max_bytes` is 4 or more.
 - `Error.InvalidReplacement`: `replacement` contains a forbidden character. This fails even if the text needs no replacement.
 
-If you clean a result again with the same options, it does not change. A name that already follows the rules also stays the same. So a name follows the rules if `clean` returns it unchanged, and breaks them if `clean` changes it or fails with `Error.Empty`.
+If you clean a result again with the same options, it does not change. A name that already follows the rules also stays the same. So a name follows the rules if `clean` returns it unchanged, and breaks them if `clean` changes it, or if it fails with `Error.Empty` or `Error.LimitTooSmall`.
 
 ## Limits
 

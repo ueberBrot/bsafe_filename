@@ -8,13 +8,25 @@ pub struct Options {
     pub max_bytes: u64 = 255,
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq)
 pub enum Error {
     /// Nothing is left of the text, for example because it is empty or `..`, or because only dots
     /// and spaces fit in `options.max_bytes`.
     Empty,
+    /// The first character does not fit in `options.max_bytes`. Can't happen with 4 bytes or more.
+    LimitTooSmall,
     /// `options.replacement` contains a forbidden character.
     InvalidReplacement,
+}
+
+impl std.Show for Error {
+    fn show(x: Error, mut s: str) {
+        s.push(match x {
+            .Empty => "only dots, spaces or nothing at all is left of the text; use a fallback name",
+            .LimitTooSmall => "max_bytes is too small for the first character; use 4 or more",
+            .InvalidReplacement => "replacement contains a forbidden character; do not use / \\ < > : \" | ? *, control characters or noncharacters",
+        })
+    }
 }
 
 // The longest extension to keep when a name is cut, in bytes and with its dot.
@@ -41,8 +53,9 @@ priv const DEVICES: [str; 33] = [
 /// Two texts can give the same name. `text` is one filename, so a path becomes one long name. macOS
 /// also refuses characters that are newer than its Unicode version, and they are not replaced.
 ///
-/// Fails with `Empty` if nothing is left, and with `InvalidReplacement` if `options.replacement`
-/// contains a forbidden character.
+/// Fails with `Empty` if nothing is left, with `LimitTooSmall` if the first character does not fit in
+/// `options.max_bytes`, and with `InvalidReplacement` if `options.replacement` contains a forbidden
+/// character.
 pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
     for c in options.replacement.chars() {
         if is_forbidden(c) { fail Error.InvalidReplacement }
@@ -55,12 +68,11 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
             name.push_char(c)
         }
     }
-    name = shorten(name, options.max_bytes)
+    name = shorten(name, options.max_bytes)?
     // The cut can create a device name, so this check comes after it.
     if is_device(name) {
-        name = shorten("_$name", options.max_bytes)
+        name = shorten("_$name", options.max_bytes)?
     }
-    if name.is_empty() { fail Error.Empty }
     name
 }
 
@@ -73,8 +85,9 @@ priv fn is_forbidden(c: std.text.Char) -> bool {
 }
 
 /// `name` without the dots and spaces at its end, in at most `max` bytes.
-priv fn shorten(name: str, max: u64) -> str {
+priv fn shorten(name: str, max: u64) -> str fails { Error } {
     let whole: view str = name[..trimmed_len(name)]
+    if whole.is_empty() { fail Error.Empty }
     if whole.len() <= max { return whole.to_owned() }
     let extension: view str = whole[(whole.rfind(".") ?? 0)..]
     if extension.len() <= MAX_EXTENSION && extension.len() < max && !extension.contains(" ") {
@@ -82,7 +95,9 @@ priv fn shorten(name: str, max: u64) -> str {
         if !stem.is_empty() { return "$stem$extension" }
     }
     let cut: view str = whole[..whole.floor_char_boundary(max)]
+    if cut.is_empty() { fail Error.LimitTooSmall }
     let kept: view str = cut[..trimmed_len(cut)]
+    if kept.is_empty() { fail Error.Empty }
     kept.to_owned()
 }
 

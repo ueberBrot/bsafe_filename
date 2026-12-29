@@ -125,7 +125,9 @@ priv fn model(c: Case) -> Result<str, Error> {
     for r in points_of(c.replacement) {
         if is_banned(r) { return .Err(.InvalidReplacement) }
     }
-    let name = limited(trimmed(replaced(c.text, c.replacement)), c.max)
+    let whole = trimmed(replaced(c.text, c.replacement))
+    if !whole.is_empty() && width(whole[0]) > c.max { return .Err(.LimitTooSmall) }
+    let name = limited(whole, c.max)
     // Rule 4.
     if is_device_name(name) { name = limited(underscored(name), c.max) }
     if name.is_empty() { .Err(.Empty) } else { .Ok(text_of(name)) }

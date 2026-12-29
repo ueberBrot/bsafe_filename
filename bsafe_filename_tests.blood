@@ -72,11 +72,24 @@ test "text with nothing left is an error" {
         assert failure(text) == .Some(.Empty)
     }
     assert failure("/:*", replacement: "") == .Some(.Empty)
-    assert failure("abc", max_bytes: 0) == .Some(.Empty)
-    assert failure("é", max_bytes: 1) == .Some(.Empty)
     // Only the dots fit.
     assert failure("....name", max_bytes: 4) == .Some(.Empty)
     assert clean("///")? == "___"
+}
+
+test "a limit below the first character is another error" {
+    assert failure("abc", max_bytes: 0) == .Some(.LimitTooSmall)
+    assert failure("..a", max_bytes: 0) == .Some(.LimitTooSmall)
+    assert failure("😀", max_bytes: 3) == .Some(.LimitTooSmall)
+    assert failure("/", replacement: "é", max_bytes: 1) == .Some(.LimitTooSmall)
+    // A larger limit does not help here.
+    assert failure("..", max_bytes: 0) == .Some(.Empty)
+}
+
+test "an error says what is wrong and how to fix it" {
+    assert "${Error.Empty}" == "only dots, spaces or nothing at all is left of the text; use a fallback name"
+    assert "${Error.LimitTooSmall}" == "max_bytes is too small for the first character; use 4 or more"
+    assert "${Error.InvalidReplacement}" == "replacement contains a forbidden character; do not use / \\ < > : \" | ? *, control characters or noncharacters"
 }
 
 test "the limit counts bytes and never cuts a character" {
