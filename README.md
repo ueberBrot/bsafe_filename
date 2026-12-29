@@ -8,7 +8,7 @@ A Blood library that turns any text into one filename that is valid on Windows, 
 blood pkg add github:ueberBrot/blood-safe-filename@v0.1.0 --name safe_filename
 ```
 
-The library needs no capabilities and has no dependencies. Its tests use Blood's own `verify` package. It is tested with Blood 0.0.26 on macOS and Linux. The Windows rules come from [Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) and are not tested on Windows.
+The library needs no capabilities and has no dependencies. It is tested with Blood 0.0.26 on macOS and Linux. The Windows rules come from [Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) and are not tested on Windows.
 
 ## Example
 
