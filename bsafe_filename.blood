@@ -10,7 +10,8 @@ pub struct Options {
 
 @derive(Copy, Eq, Show)
 pub enum Error {
-    /// Nothing is left of the text, for example because it is empty or `..`.
+    /// Nothing is left of the text, for example because it is empty or `..`, or because only dots
+    /// and spaces fit in `options.max_bytes`.
     Empty,
     /// `options.replacement` contains a forbidden character.
     InvalidReplacement,

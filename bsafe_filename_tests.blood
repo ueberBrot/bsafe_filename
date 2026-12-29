@@ -22,9 +22,9 @@ priv fn broken_rule(name: str, max: u64) -> str {
     let stem = parts[0].lower()
     let end = stem.len()
     while end > 0 && stem.byte(end - 1) == ' ' { end -= 1 }
-    let devices = "con prn aux nul conin$$ conout$$"
+    let devices = "con prn aux nul conin$$ conout$$ clock$$"
     for port in ["com", "lpt"] {
-        for digit in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"] {
+        for digit in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"] {
             devices.push(" $port$digit")
         }
     }
@@ -39,7 +39,7 @@ priv fn draw_text(mut t: std.Tape) -> str {
     let parts = [
         "/", "\\", ":", "*", "\0", "\n", "\u{7f}", "\u{85}", "\u{fdd0}", "\u{ffff}", "\u{10fffe}", ".", ".", " ", " ",
         "..", ".txt", ".tar.gz", "con", "CON", "Nul", "aux", "prn", "com", "LPT", "1", "9", "0", "¹", "³", "conin$$",
-        "CONOUT$$", "_", "a", "Z", "é", "e\u{301}", "字", "😀", "\u{202e}", "\u{a0}", "report", "long name with words",
+        "CONOUT$$", "clock$$", "_", "a", "Z", "é", "e\u{301}", "字", "😀", "\u{202e}", "\u{a0}", "report", "long name with words",
     ]
     if t.pick(4) == 0 { return t.utf8(40) }
     let out = ""
