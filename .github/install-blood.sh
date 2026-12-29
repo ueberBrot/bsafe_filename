@@ -35,5 +35,6 @@ else
 	sha256sum -c archive.sha256
 fi
 tar -xzf "$file"
+rm "$file" archive.sha256
 test -s std-store/sysroot.k2
 ./blood --version

@@ -11,7 +11,7 @@ command -v blood >/dev/null 2>&1 || exit 0
 # The examples in .agents/ belong to the Blood skill, not to this package.
 # Without a Git repository, there is nothing to compare with.
 paths=$(git --no-optional-locks status --porcelain --untracked-files=all -- \
-	'*.blood' package.lock blood-lint.json ':!.agents' 2>/dev/null) || exit 0
+	'*.blood' '*.json' package.lock ':!.agents' 2>/dev/null) || exit 0
 [ -n "$paths" ] || exit 0
 
 status=0
