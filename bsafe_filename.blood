@@ -60,20 +60,87 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
     for c in options.replacement.chars() {
         if is_forbidden(c) { fail Error.InvalidReplacement }
     }
-    let name = ""
-    for c in text.chars() {
-        if is_forbidden(c) {
-            name.push(options.replacement)
-        } else {
-            name.push_char(c)
-        }
+    // Most names need no replacement, and then the result is the only copy.
+    let name = if find_forbidden(text, 0) == text.len() {
+        shorten(text, options.max_bytes)?
+    } else {
+        shorten(replace_forbidden(text, options), options.max_bytes)?
     }
-    name = shorten(name, options.max_bytes)?
     // The cut can create a device name, so this check comes after it.
     if is_device(name) {
         name = shorten("_$name", options.max_bytes)?
     }
     name
+}
+
+/// `text` with its forbidden characters replaced. If the name is too long, its middle can be missing,
+/// because `shorten` keeps only the start and the extension. So memory does not grow with the length
+/// of `text` times the length of the replacement.
+priv fn replace_forbidden(text: str, options: Options) -> str {
+    let kept: view str = text[..kept_len(text, options.replacement)]
+    let name = ""
+    let at = push_replaced(mut name, kept, options.replacement, options.max_bytes)
+    if at < kept.len() {
+        // A part of the last character of `kept` stays, so the name is too long. Add an end with room for
+        // the longest extension and for the part of a replacement that `shorten` can still trim.
+        let start = kept.len()
+        let size: u64 = 0
+        while start > at && size < MAX_EXTENSION + options.replacement.len() {
+            start = kept.char_start_before(start)
+            size += if is_forbidden(kept.decode_char(start).c) { options.replacement.len() } else { 1 }
+        }
+        let _ = push_replaced(mut name, kept[start..], options.replacement, std.u64.MAX)
+    }
+    name
+}
+
+/// The length of `text` without the characters at its end that become only dots and spaces.
+priv fn kept_len(text: str, replacement: str) -> u64 {
+    let len = trimmed_len(text)
+    if trimmed_len(replacement) > 0 { return len }
+    while len > 0 {
+        let last = text.char_start_before(len)
+        if !is_forbidden(text.decode_char(last).c) { break }
+        len = trimmed_len(text[..last])
+    }
+    len
+}
+
+/// Appends `text` with its forbidden characters replaced to `name`, until `name` has at least `max`
+/// bytes. Returns where it stopped in `text`.
+priv fn push_replaced(mut name: str, text: str, replacement: str, max: u64) -> u64 {
+    let at: u64 = 0
+    while at < text.len() && name.len() < max {
+        let char = text.decode_char(at)
+        if is_forbidden(char.c) {
+            name.push(replacement)
+            at += char.len
+            continue
+        }
+        // `char` can have up to three bytes more than there is room for.
+        let end = text.floor_char_boundary(at.saturating_add(max - name.len()).saturating_add(3))
+        let next = find_forbidden(text[..end], at + char.len)
+        name.push(text[at..next])
+        at = next
+    }
+    at
+}
+
+// The bytes that a forbidden character can start with. Those from 0xc2 start U+0080 to U+00BF, U+F000
+// to U+FFFF, and all characters from U+10000.
+priv const FIRST_BYTES: std.bytes.ByteSet = std.bytes.ByteSet.ascii_ctrl_or([
+    '/', '\\', '<', '>', ':', '"', '|', '?', '*', 0x7f, 0xc2, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4,
+])
+
+/// The start of the first forbidden character in `text` at or after `from`, or the length of `text`.
+priv fn find_forbidden(text: str, from: u64) -> u64 {
+    let at = from
+    while FIRST_BYTES.find_first(text, at) is .Some(next) {
+        let char = text.decode_char(next)
+        if is_forbidden(char.c) { return next }
+        at = next + char.len
+    }
+    text.len()
 }
 
 priv fn is_forbidden(c: std.text.Char) -> bool {
@@ -108,6 +175,11 @@ priv fn trimmed_len(name: str) -> u64 {
 
 /// Windows ignores the case, everything after the first dot, and spaces before that dot.
 priv fn is_device(name: str) -> bool {
+    // Every device name starts with one of these letters, so most names need no comparison.
+    match std.text.ascii_lower(name.byte(0)) {
+        'a' | 'c' | 'l' | 'n' | 'p' => {}
+        _ => return false,
+    }
     let base: view str = name[..(name.find(".") ?? name.len())]
     let stem: view str = base[..trimmed_len(base)]
     for device in DEVICES {

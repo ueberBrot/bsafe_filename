@@ -142,9 +142,9 @@ priv const PIECES: [str; 58] = [
     "0", "1", "9", "¹", "³", "⁴", "_", "a", "Z", "~", "!", "é", "e\u{301}", "\u{a0}", "字", "\u{202e}", "\u{fffd}", "😀",
 ]
 
-priv const REPLACEMENTS: [str; 32] = [
+priv const REPLACEMENTS: [str; 34] = [
     "", "", "_", "_", "_", "-", ".", " ", "..", " .", ". ", ".a", "a.", "a ", "a. ", "a.b", ".txt", ". txt",
-    "con", "CON.", "n", "1", "¹", "nul.", "é", "字", "😀", ".é", "....................",
+    "x                    ", ".x. . . . . . . . . .", "con", "CON.", "n", "1", "¹", "nul.", "é", "字", "😀", ".é", "....................",
     "a replacement of more than fifty characters, with dots. and spaces ", "/", "a\0",
 ]
 
@@ -225,12 +225,17 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let extension = extension_of(whole)
     let stem_size = size(whole) - size(extension)
     let is_cut = size(whole) > c.max
+    // A name without forbidden characters is cut directly. The others are built from their start and end.
+    let way = if raw.any(is_banned) { "replaced" } else { "as it is" }
     let trimmed_size = size(all) - size(whole)
 
     edges.sometimes("limit: 0", c.max == 0 && !whole.is_empty())
     edges.sometimes("limit: u64.MAX", c.max == std.u64.MAX)
     for n in 0u64..3 { edges.sometimes("limit: $n bytes more than the name", c.max == size(whole) + n) }
-    for n in 1u64..3 { edges.sometimes("limit: $n bytes less than the name", is_cut && c.max + n == size(whole)) }
+    // From 17 bytes on, characters between the start and the end of the name can be left out.
+    for n in [1u64, 2, 16, 17, 18] {
+        edges.sometimes("limit: $n bytes less than the name, $way", is_cut && c.max.saturating_add(n) == size(whole))
+    }
     edges.sometimes("limit: 1000 bytes less than the name", is_cut && size(whole) >= c.max + 1000)
     edges.sometimes("limit: only the replacement makes it too long", is_cut && c.text.len() <= c.max)
     edges.sometimes("limit: only the replacement makes it fit", !is_cut && c.text.len() > c.max && trimmed_size == 0)
@@ -251,11 +256,16 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let has_space = extension.contains(' ')
     let has_replacement = !replacement.is_empty() && extension_of(raw).any(is_banned)
     for n in [15u64, 16, 17] {
-        edges.sometimes("extension: $n bytes", has_room && size(extension) == n && !has_space)
+        edges.sometimes("extension: $n bytes, $way", has_room && size(extension) == n && !has_space)
     }
     edges.sometimes("extension: has a space", has_room && size(extension) <= 16 && has_space)
     edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
     edges.sometimes("extension: has a replacement", keeps && has_replacement)
+    if !raw.is_empty() && is_banned(raw[raw.len() - 1]) {
+        let trimmed_part = trimmed_size > 0 && !trimmed(replacement.clone()).is_empty()
+        edges.sometimes("extension: ends in a part of the replacement", keeps && trimmed_part)
+        edges.sometimes("extension: 16 bytes, ends in a part of the replacement", keeps && trimmed_part && size(extension) == 16)
+    }
     edges.sometimes("extension: starts in a replacement", keeps && has_replacement && replacement.contains('.'))
     edges.sometimes("extension: on both sides of the limit", keeps && stem_size < c.max)
     edges.sometimes("extension: starts at the limit", keeps && stem_size == c.max)
@@ -293,7 +303,7 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
         let left = if keeps { c.max - size(extension) } else { c.max }
         for p in whole {
             if width(p) > left {
-                edges.reachable("cut: $left bytes left for a character of ${width(p)}")
+                edges.reachable("cut: $left bytes left for a character of ${width(p)}, $way")
                 break
             }
             left -= width(p)
@@ -304,7 +314,11 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
 test "clean follows the rules of the README" {
     let edges = verify.ReachTracker.new()
     for width in 1u64..=4 {
-        for left in 0..width { edges.expect(.Reachable, "cut: $left bytes left for a character of $width") }
+        for left in 0..width {
+            for way in ["replaced", "as it is"] {
+                edges.expect(.Reachable, "cut: $left bytes left for a character of $width, $way")
+            }
+        }
     }
     verify.property(seed: 1, trials: 10_000) { mut t =>
         let c = draw_case(mut t)
@@ -374,17 +388,40 @@ test "short texts with every limit" {
     }
 }
 
+test "a long name is put together from its start and its end" {
+    for replacement in ["_", "", ". ", "x.  ", ". é", "é.b          "] {
+        for middle in 0u64..36 {
+            for extension in 14u64..18 {
+                for end in ["", "/", "//", "é/ /", "/😀", " . . . . . . . . . . . ./"] {
+                    // The extension has `extension` bytes before the `end`.
+                    let text = "/é/${"b".repeat(middle)}.${"x".repeat(extension - 1)}$end"
+                    // If the replacement is empty, the extension has the same length here.
+                    let sparse = text.replace("xx", "x//////////x")
+                    for max in [0u64, 1, 5, 17, 18, 22, 30] {
+                        assert_same(Case { text: text.clone(), replacement: replacement.clone(), max })
+                        assert_same(Case { text: sparse.clone(), replacement: replacement.clone(), max })
+                    }
+                }
+            }
+        }
+    }
+}
+
 test "every character, in a name and in the replacement" {
     for code in 0u32..0x110000 {
         // The surrogates are no characters.
         if code >= 0xd800 && code <= 0xdfff { continue }
         let c = std.text.from_scalar(code)
         let text = "a${c}b"
+        // Long names are searched 16 bytes or more at a time.
+        let long = "a long name with one $c in it"
         if is_banned(code) {
             assert clean(text)? == "a_b"
+            assert clean(long)? == "a long name with one _ in it"
             assert (try clean("a", replacement: c)).err() == .Some(.InvalidReplacement)
         } else {
             assert clean(text)? == text
+            assert clean(long)? == long
             // Every 64th is enough above the first plane, and keeps the test fast.
             if code < 0x10000 || code % 64 == 0 { assert clean("a/", replacement: c)?.starts_with("a") }
         }
