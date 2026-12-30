@@ -10,7 +10,7 @@ A Blood library that turns any text into one filename that is valid on Windows, 
 ## Install
 
 ```sh
-blood pkg add github:ueberBrot/bsafe_filename@v0.0.1
+blood pkg add github:ueberBrot/bsafe_filename@v0.0.2
 ```
 
 You need Blood 0.0.28. The library has no dependencies and needs no capabilities. It is tested on macOS and Linux. The Windows rules are not tested on Windows.
