@@ -259,7 +259,9 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
     edges.sometimes("extension: has a replacement", keeps && has_replacement)
     edges.sometimes("extension: ends in a part of the replacement", keeps && is_partly_trimmed)
-    edges.sometimes("extension: starts in a replacement", keeps && has_replacement && replacement.contains('.'))
+    // Here, U+0000 marks the dots that come from a replacement.
+    let marked = replaced(c.text, c.replacement.replace(".", "\0"))
+    edges.sometimes("extension: starts in a replacement", keeps && marked[whole.len() - extension.len()] == 0)
     edges.sometimes("extension: on both sides of the limit", keeps && stem_size < c.max)
     edges.sometimes("extension: starts at the limit", keeps && stem_size == c.max)
     edges.sometimes("extension: 1000 bytes after the limit", keeps && stem_size >= c.max + 1000)

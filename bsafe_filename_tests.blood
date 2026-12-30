@@ -86,6 +86,12 @@ test "a limit below the first character is another error" {
     assert failure("..", max_bytes: 0) == .Some(.Empty)
 }
 
+test "each error has its own message" {
+    assert "${Error.Empty}".contains("use a fallback name")
+    assert "${Error.LimitTooSmall}".contains("too small for the first character")
+    assert "${Error.InvalidReplacement}".contains("a forbidden character")
+}
+
 test "the limit counts bytes and never cuts a character" {
     assert clean("a".repeat(255))? == "a".repeat(255)
     assert clean("a".repeat(256))? == "a".repeat(255)
