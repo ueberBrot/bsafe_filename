@@ -60,7 +60,7 @@ If you clean a result again with the same options, it does not change. A name th
 - Invisible characters and characters that change the text direction stay. A name can look different from what it is.
 - An emoji or an accented letter can consist of several code points. The cut can remove some of them.
 - macOS refuses characters that are newer than its Unicode version. `clean` does not detect them.
-- Some filesystems allow less than 255 bytes, for example eCryptfs with about 143. HFS+ counts most accented letters as two or more units, so a name with many of them can be too long. Set `max_bytes` for them. The length of the whole path is not checked.
+- Some filesystems allow less than 255 bytes, for example eCryptfs with about 143. HFS+ allows 255 UTF-16 units and splits accented letters. A few letters, such as `ǖ`, need more units than bytes there, so a name with many of them can be too long. 170 bytes always fit. Set `max_bytes` for such filesystems. The length of the whole path is not checked.
 - Windows programs that use the old ANSI functions can turn a character such as `／` (U+FF0F) into `/`. The result is safe only for programs that use the Unicode functions.
 
 ## License

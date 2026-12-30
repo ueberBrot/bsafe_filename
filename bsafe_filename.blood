@@ -4,7 +4,7 @@ namespace bsafe_filename
 pub struct Options {
     /// Written in place of each forbidden character. Can be empty.
     pub replacement: str = "_",
-    /// The longest allowed result, in UTF-8 bytes. Common filesystems refuse more than 255.
+    /// The longest allowed result, in UTF-8 bytes. Linux filesystems refuse more than 255.
     pub max_bytes: u64 = 255,
 }
 
@@ -50,7 +50,7 @@ priv const MAX_EXTENSION: u64 = 16
 /// `options.max_bytes`, and with `InvalidReplacement` if `options.replacement` contains a forbidden
 /// character.
 pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
-    if find_forbidden(options.replacement, 0) < options.replacement.len() { fail Error.InvalidReplacement }
+    if find_forbidden(options.replacement, 0) < options.replacement.len() { fail .InvalidReplacement }
     let name = shorten(replace_forbidden(text, options), options.max_bytes)?
     // The cut can create a device name, so this check comes after it.
     if is_device(name) { name = shorten("_$name", options.max_bytes)? }
@@ -58,8 +58,9 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
 }
 
 /// `text` with its forbidden characters replaced. If the name is too long, its middle can be missing,
-/// because `shorten` keeps only the start and the extension. So memory does not grow with the length
-/// of `text` times the length of the replacement.
+/// because `shorten` keeps only the start and the extension. So memory does not grow
+/// with the length of `text` times the length of the replacement, unless `options.max_bytes` allows
+/// such a long name.
 priv fn replace_forbidden(text: str, options: Options) -> str {
     let replacement: view str = options.replacement
     let kept: view str = text[..kept_len(text, replacement)]
@@ -131,7 +132,7 @@ priv fn is_forbidden(c: std.text.Char) -> bool {
 /// `name` without the dots and spaces at its end, in at most `max` bytes.
 priv fn shorten(name: str, max: u64) -> str fails { Error } {
     let whole: view str = name[..trimmed_len(name)]
-    if whole.is_empty() { fail Error.Empty }
+    if whole.is_empty() { fail .Empty }
     if whole.len() <= max { return whole.to_owned() }
     let extension: view str = whole[(whole.rfind(".") ?? 0)..]
     if extension.len() <= MAX_EXTENSION && extension.len() < max && !extension.contains(" ") {
@@ -139,9 +140,9 @@ priv fn shorten(name: str, max: u64) -> str fails { Error } {
         if !stem.is_empty() { return "$stem$extension" }
     }
     let cut: view str = whole[..whole.floor_char_boundary(max)]
-    if cut.is_empty() { fail Error.LimitTooSmall }
+    if cut.is_empty() { fail .LimitTooSmall }
     let kept: view str = cut[..trimmed_len(cut)]
-    if kept.is_empty() { fail Error.Empty }
+    if kept.is_empty() { fail .Empty }
     kept.to_owned()
 }
 
@@ -151,11 +152,11 @@ priv fn trimmed_len(name: str) -> u64 {
 }
 
 /// Windows ignores the case, everything after the first dot, and spaces before that dot. The names are
-/// those of the Blood compiler, `compiler/drive_core/workspace/pkg_name.blood`.
+/// those that the Blood compiler reserves.
 priv fn is_device(name: str) -> bool {
     let base: view str = name[..(name.find(".") ?? name.len())]
     let len = trimmed_len(base)
-    // The longest name has 7 bytes.
+    // The longest one has 7 bytes. This saves a copy of every longer name.
     if len > 7 { return false }
     match std.text.ascii_lower_str(base[..len].clone()) {
         "con" | "prn" | "aux" | "nul" | "conin$$" | "conout$$" | "clock$$" => true,

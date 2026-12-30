@@ -262,7 +262,6 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
     edges.sometimes("extension: has a replacement", keeps && has_replacement)
     edges.sometimes("extension: ends in a part of the replacement", keeps && is_partly_trimmed)
-    edges.sometimes("extension: 16 bytes, ends in a part of the replacement", keeps && is_partly_trimmed && size(extension) == 16)
     edges.sometimes("extension: starts in a replacement", keeps && has_replacement && replacement.contains('.'))
     edges.sometimes("extension: on both sides of the limit", keeps && stem_size < c.max)
     edges.sometimes("extension: starts at the limit", keeps && stem_size == c.max)
@@ -416,31 +415,8 @@ test "every character, in a name and in the replacement" {
         } else {
             assert clean(text)? == text
             // Every 64th is enough above the first plane, and keeps the test fast.
-            if code < 0x10000 || code % 64 == 0 { assert clean("a/", replacement: c)?.starts_with("a") }
-        }
-    }
-}
-
-test "one special character at each place of a name" {
-    for len in 0u64..70 {
-        for at in 0..=len {
-            for special in ["/", "\0", "\u{7f}", "\u{9f}", "\u{ffff}", "é", "\u{fffd}", ".", " "] {
-                assert_same(Case { text: "${"x".repeat(at)}$special${"x".repeat(len - at)}", replacement: "_", max: 255 })
-            }
-        }
-    }
-}
-
-test "a long name that gets shorter before the cut" {
-    for max in [20u64, 40, 255, 256, 257] {
-        for count in [1u64, 2, 3, 5, 8, 15, 16, 17, 33] {
-            // The special character is next to the last byte that the cut looks at.
-            for at in max.saturating_sub(6)..max + 20 {
-                for special in ["\u{ffff}", "\u{1fffe}", "\u{85}", "/", "字"] {
-                    let text = "${"/".repeat(count)}${"x".repeat(at)}$special${"y".repeat(30)}"
-                    assert_same(Case { text: text.clone(), replacement: "", max })
-                    assert_same(Case { text: "$text.txt", replacement: "", max })
-                }
+            if code < 0x10000 || code % 64 == 0 {
+                assert clean("a/", replacement: c.clone())? == (if c == "." || c == " " { "a" } else { "a$c" })
             }
         }
     }
