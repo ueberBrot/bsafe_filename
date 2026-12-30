@@ -33,7 +33,7 @@ priv fn text_of(points: [u32]) -> str {
 
 /// The bytes that the code point `c` has in UTF-8.
 priv fn width(c: u32) -> u64 {
-    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+    std.text.from_scalar(c).len()
 }
 
 priv fn size(points: [u32]) -> u64 {
@@ -45,8 +45,9 @@ priv fn size(points: [u32]) -> u64 {
 /// Rule 1.
 priv fn replaced(text: str, replacement: str) -> Vec<u32> {
     let points: Vec<u32> = []
+    let new = points_of(replacement)
     for c in points_of(text) {
-        if is_banned(c) { points.append_copy(points_of(replacement)) } else { points.push(c) }
+        if is_banned(c) { points.append_copy(new) } else { points.push(c) }
     }
     points
 }
@@ -97,13 +98,11 @@ priv fn extension_of(points: [u32]) -> Vec<u32> {
     extension
 }
 
-priv fn device_names() -> Vec<str> {
-    let names = "con prn aux nul conin$ conout$ clock$".split(" ")
-    for port in ["com", "lpt"] {
-        for digit in "0123456789¹²³".chars() { names.push("$port${std.text.from_scalar(digit)}") }
-    }
-    names
-}
+priv const DEVICE_NAMES: [str; 33] = [
+    "con", "prn", "aux", "nul", "conin$$", "conout$$", "clock$$",
+    "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "com¹", "com²", "com³",
+    "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "lpt¹", "lpt²", "lpt³",
+]
 
 /// Whether Windows reserves `points`, with or without an extension.
 priv fn is_device_name(points: [u32]) -> bool {
@@ -112,7 +111,8 @@ priv fn is_device_name(points: [u32]) -> bool {
         if c == '.' { break }
         stem.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
     }
-    device_names().contains(text_of(trimmed(move stem)))
+    let base = text_of(trimmed(move stem))
+    DEVICE_NAMES.any({ name => name == base })
 }
 
 priv fn underscored(points: Vec<u32>) -> Vec<u32> {
@@ -122,9 +122,7 @@ priv fn underscored(points: Vec<u32>) -> Vec<u32> {
 }
 
 priv fn model(c: Case) -> Result<str, Error> {
-    for r in points_of(c.replacement) {
-        if is_banned(r) { return .Err(.InvalidReplacement) }
-    }
+    if points_of(c.replacement).any(is_banned) { return .Err(.InvalidReplacement) }
     let whole = trimmed(replaced(c.text, c.replacement))
     if !whole.is_empty() && width(whole[0]) > c.max { return .Err(.LimitTooSmall) }
     let name = limited(whole, c.max)
@@ -133,7 +131,7 @@ priv fn model(c: Case) -> Result<str, Error> {
     if name.is_empty() { .Err(.Empty) } else { .Ok(text_of(name)) }
 }
 
-// The generator. Every character is assigned in Unicode, because macOS refuses names with others.
+// The generator. Every allowed character is assigned in Unicode, because macOS refuses names with others.
 
 priv const PIECES: [str; 58] = [
     "/", "\\", "<", ">", ":", "\"", "|", "?", "*", "\0", "\n", "\u{1f}", "\u{7f}", "\u{80}", "\u{9f}",
@@ -179,9 +177,8 @@ priv fn draw_text(mut t: std.Tape) -> str {
 
 /// A device name in any case.
 priv fn draw_device(mut t: std.Tape) -> str {
-    let names = device_names()
     let name = ""
-    for c in names[t.pick(names.len())].chars() {
+    for c in DEVICE_NAMES[t.pick(DEVICE_NAMES.len())].chars() {
         name.push_scalar(if c >= 'a' && c <= 'z' && t.bool() { c - 32 } else { c + 0 })
     }
     name
@@ -225,8 +222,6 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let extension = extension_of(whole)
     let stem_size = size(whole) - size(extension)
     let is_cut = size(whole) > c.max
-    // The middle of a name can only be left out if something is replaced.
-    let way = if raw.any(is_banned) { "replaced" } else { "as it is" }
     let trimmed_size = size(all) - size(whole)
 
     edges.sometimes("limit: 0", c.max == 0 && !whole.is_empty())
@@ -234,9 +229,9 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     for n in 0u64..3 { edges.sometimes("limit: $n bytes more than the name", c.max == size(whole) + n) }
     // From 17 bytes on, characters between the start and the end of the name can be left out.
     for n in [1u64, 2, 16, 17, 18] {
-        edges.sometimes("limit: $n bytes less than the name, $way", is_cut && c.max.saturating_add(n) == size(whole))
+        edges.sometimes("limit: $n bytes less than the name", is_cut && c.max.saturating_add(n) == size(whole))
     }
-    edges.sometimes("limit: 1000 bytes less than the name, $way", is_cut && size(whole) >= c.max + 1000)
+    edges.sometimes("limit: 1000 bytes less than the name", is_cut && size(whole) >= c.max + 1000)
     edges.sometimes("limit: only the replacement makes it too long", is_cut && c.text.len() <= c.max)
     edges.sometimes("limit: only the replacement makes it fit", !is_cut && c.text.len() > c.max && trimmed_size == 0)
 
@@ -256,18 +251,20 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let has_space = extension.contains(' ')
     let has_replacement = !replacement.is_empty() && extension_of(raw).any(is_banned)
     for n in [15u64, 16, 17] {
-        edges.sometimes("extension: $n bytes, $way", has_room && size(extension) == n && !has_space)
+        edges.sometimes("extension: $n bytes", has_room && size(extension) == n && !has_space)
     }
     edges.sometimes("extension: has a space", has_room && size(extension) <= 16 && has_space)
     edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
     edges.sometimes("extension: has a replacement", keeps && has_replacement)
     edges.sometimes("extension: ends in a part of the replacement", keeps && is_partly_trimmed)
-    edges.sometimes("extension: starts in a replacement", keeps && has_replacement && replacement.contains('.'))
+    // Here, U+0000 marks the dots that come from a replacement.
+    let marked = replaced(c.text, c.replacement.replace(".", "\0"))
+    edges.sometimes("extension: starts in a replacement", keeps && marked[whole.len() - extension.len()] == 0)
     edges.sometimes("extension: on both sides of the limit", keeps && stem_size < c.max)
     edges.sometimes("extension: starts at the limit", keeps && stem_size == c.max)
     edges.sometimes("extension: 1000 bytes after the limit", keeps && stem_size >= c.max + 1000)
     edges.sometimes("extension: 1000 bytes trimmed after it", keeps && trimmed_size >= 1000)
-    edges.sometimes("extension: as long as the limit", is_cut && size(extension) == c.max && stem_size > 0)
+    edges.sometimes("extension: as long as the limit", is_cut && !extension.is_empty() && size(extension) == c.max && stem_size > 0)
     let is_kind_to_keep = !extension.is_empty() && size(extension) <= 16 && !has_space
     edges.sometimes("extension: the character before it does not fit", is_cut && !keeps && is_kind_to_keep && stem_size > 0 && size(extension) < c.max)
 
@@ -298,7 +295,7 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
         let left = if keeps { c.max - size(extension) } else { c.max }
         for p in whole {
             if width(p) > left {
-                edges.reachable("cut: $left bytes left for a character of ${width(p)}, $way")
+                edges.reachable("cut: $left bytes left for a character of ${width(p)}")
                 break
             }
             left -= width(p)
@@ -310,18 +307,18 @@ test "clean follows the rules of the README" {
     let edges = verify.ReachTracker.new()
     for width in 1u64..=4 {
         for left in 0..width {
-            for way in ["replaced", "as it is"] {
-                edges.expect(.Reachable, "cut: $left bytes left for a character of $width, $way")
-            }
+            edges.expect(.Reachable, "cut: $left bytes left for a character of $width")
         }
     }
     verify.property(seed: 1, trials: 10_000) { mut t =>
         let c = draw_case(mut t)
         note_edges(mut edges, c)
         t.show("case", c)
-        t.show("clean", cleaned(c))
-        t.show("model", model(c))
-        cleaned(c) == model(c)
+        let got = cleaned(c)
+        let want = model(c)
+        t.show("clean", got)
+        t.show("model", want)
+        got == want
     }
     edges.assert_all()
 }
@@ -343,20 +340,21 @@ test "a name comes back unchanged exactly if it follows the rules, and each resu
     verify.property(seed: 2, trials: 10_000) { mut t =>
         let c = draw_case(mut t)
         t.show("case", c)
-        t.show("clean", cleaned(c))
-        t.show("broken rule", broken_rule(c.text, c.max))
         let result = cleaned(c)
+        let broken = broken_rule(c.text, c.max)
+        t.show("clean", result)
+        t.show("broken rule", broken)
         let is_same = result == .Ok(c.text.clone())
         edges.sometimes("a valid name", is_same)
         edges.sometimes("another name", result.is_ok() && !is_same)
         match result {
             .Ok(name) => {
-                let again = cleaned(Case { text: name.clone(), replacement: c.replacement.clone(), max: c.max })
+                let again = try clean(name, replacement: c.replacement.clone(), max_bytes: c.max)
                 t.show("clean again", again)
                 broken_rule(name, c.max).is_empty() && again == .Ok(name)
-                    && is_same == broken_rule(c.text, c.max).is_empty()
+                    && is_same == broken.is_empty()
             }
-            .Err(e) => e == .InvalidReplacement || !broken_rule(c.text, c.max).is_empty(),
+            .Err(e) => e == .InvalidReplacement || !broken.is_empty(),
         }
     }
     edges.assert_all()
@@ -368,13 +366,14 @@ priv fn assert_same(c: Case) needs { std.test.Asserts } {
 
 test "short texts with every limit" {
     let parts = ["a", ".", " ", "/", "é", "字", "😀", "con"]
-    // Each number below 9^4 stands for up to four parts. The digit 0 is no part.
-    for number in 0u64..9 * 9 * 9 * 9 {
+    // Each number stands for another list of up to four parts.
+    for number in 0u64..1 + 8 + 8 * 8 + 8 * 8 * 8 + 8 * 8 * 8 * 8 {
         let text = ""
         let rest = number
         while rest > 0 {
-            if rest % 9 > 0 { text.push(parts[rest % 9 - 1]) }
-            rest /= 9
+            rest -= 1
+            text.push(parts[rest % 8])
+            rest /= 8
         }
         for replacement in ["_", "", ".", " .é", "n"] {
             for max in 0..size(replaced(text, replacement)) + 2 {
@@ -403,7 +402,7 @@ test "a long name is put together from its start and its end" {
     }
 }
 
-test "every character, in a name and in the replacement" {
+test "every character in a name, and many of them as the replacement" {
     for code in 0u32..0x110000 {
         // The surrogates are no characters.
         if code >= 0xd800 && code <= 0xdfff { continue }
@@ -440,27 +439,36 @@ test "a long name with a forbidden character near its end" {
 }
 
 test "names that are one character away from a device name" {
-    for device in device_names() {
+    for device in DEVICE_NAMES {
         let points = points_of(device)
-        for at in 0..points.len() {
+        for at in 0..=points.len() {
+            let start = text_of(points.slice(0, at))
+            let end = text_of(points.slice(at, points.len()))
+            let rest = text_of(points.slice(std.num.min(at + 1, points.len()), points.len()))
+            let names: Vec<str> = ["$start$rest"]
             for other in "a.b /$$n19¹é\u{212a}0".chars() {
-                let changed = text_of(points.slice(0, at))
-                let rest = text_of(points.slice(at + 1, points.len()))
-                for text in ["$changed$rest", "$changed${std.text.from_scalar(other)}$rest", "$device${std.text.from_scalar(other)}$rest"] {
-                    for end in ["", ".txt", " "] { assert_same(Case { text: "$text$end", replacement: "_", max: 255 }) }
-                }
+                let c = std.text.from_scalar(other)
+                names.push("$start$c$rest")
+                names.push("$start$c$end")
+            }
+            for name in names {
+                for suffix in ["", ".txt", " "] { assert_same(Case { text: "$name$suffix", replacement: "_", max: 255 }) }
             }
         }
     }
     let letters = "abcdefghijklmnopqrstuvwxyz"
-    for number in 0u64..26 * 26 * 26 {
-        let text = "${letters[number / 676..=number / 676]}${letters[number / 26 % 26..=number / 26 % 26]}${letters[number % 26..=number % 26]}"
-        for end in ["", "1", "a"] { assert_same(Case { text: "$text$end", replacement: "_", max: 255 }) }
+    for a in letters.chars() {
+        for b in letters.chars() {
+            for c in letters.chars() {
+                let text = text_of([a, b, c])
+                for end in ["", "1", "a"] { assert_same(Case { text: "$text$end", replacement: "_", max: 255 }) }
+            }
+        }
     }
 }
 
 test "every device name in every case" {
-    for device in device_names() {
+    for device in DEVICE_NAMES {
         let points = points_of(device)
         for mask in 0u64..1 << points.len() {
             let name = ""

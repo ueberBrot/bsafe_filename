@@ -43,7 +43,7 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error }
 | Option | Default | Meaning |
 |---|---|---|
 | `replacement` | `"_"` | Written in place of each forbidden character. Can be empty. |
-| `max_bytes` | 255 | The longest result, in bytes of UTF-8 |
+| `max_bytes` | 255 | The longest result, in bytes of UTF-8. Filesystems can refuse a name of more than 255. |
 
 `clean` applies these rules in order, on every system:
 
@@ -69,6 +69,7 @@ A name that already follows the rules does not change.
 - The result can start with `.` or `-`, and it can have any extension: `.htaccess`, `-rf` and `setup.exe` stay as they are. It is not escaped for a shell, HTML or a URL.
 - Invisible characters and characters that change the text direction stay, so a name can look different from what it is.
 - macOS refuses characters that are newer than its Unicode version. `clean` does not detect them.
+- macOS refuses a name in which one character has more than 31 combining marks, such as `a` with 32 accents. `clean` does not detect that either.
 - Some filesystems allow less than 255 bytes, for example eCryptfs with about 143. On HFS+, a name with many accented letters can be too long, but 170 bytes always fit. Set `max_bytes` for them.
 - Old Windows programs that use the ANSI functions can turn a character such as `／` (U+FF0F) into `/`.
 

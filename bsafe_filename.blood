@@ -33,7 +33,8 @@ impl std.Show for Error {
 priv const MAX_EXTENSION: u64 = 16
 
 /// Returns `text` as one filename that is valid on Windows, Linux and macOS. The result does not
-/// depend on the system that runs the code. A valid filename comes back unchanged.
+/// depend on the system that runs the code. A name that already follows the
+/// rules does not change.
 ///
 /// - `options.replacement` replaces each forbidden character: `/ \ < > : " | ? *`, the control
 ///   characters U+0000 to U+001F and U+007F to U+009F, and the Unicode noncharacters.
@@ -44,7 +45,8 @@ priv const MAX_EXTENSION: u64 = 16
 ///   name.
 ///
 /// Two texts can give the same name. `text` is one filename, so a path becomes one long name. macOS
-/// also refuses characters that are newer than its Unicode version, and they are not replaced.
+/// also refuses characters that are newer than its Unicode version, and characters with more than 31
+/// combining marks. They are not replaced.
 ///
 /// Fails with `Empty` if nothing is left, with `LimitTooSmall` if the first character does not fit in
 /// `options.max_bytes`, and with `InvalidReplacement` if `options.replacement` contains a forbidden
@@ -59,8 +61,7 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
 
 /// `text` with its forbidden characters replaced. If the name is too long, its middle can be missing,
 /// because `shorten` keeps only the start and the extension. So memory does not grow
-/// with the length of `text` times the length of the replacement, unless `options.max_bytes` allows
-/// such a long name.
+/// with the length of `text`, unless `options.max_bytes` allows such a long name.
 priv fn replace_forbidden(text: str, options: Options) -> str {
     let replacement: view str = options.replacement
     let kept: view str = text[..kept_len(text, replacement)]
@@ -94,10 +95,12 @@ priv fn kept_len(text: str, replacement: str) -> u64 {
 /// bytes. Returns where it stopped in `text`.
 priv fn push_replaced(mut name: str, text: str, replacement: str, max: u64) -> u64 {
     let at: u64 = 0
-    while at < text.len() && name.len() < max {
-        let next = find_forbidden(text, at)
+    while name.len() < max {
+        // With 3 more bytes, `name` reaches `max` even if a character has to be left out here.
+        let end = text.floor_char_boundary(at.saturating_add(max).saturating_add(3))
+        let next = find_forbidden(text[..end], at)
         name.push(text[at..next])
-        if next == text.len() { return next }
+        if next == end { return next }
         name.push(replacement)
         at = next + text.decode_char(next).len
     }
