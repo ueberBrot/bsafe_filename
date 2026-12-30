@@ -33,7 +33,8 @@ impl std.Show for Error {
 priv const MAX_EXTENSION: u64 = 16
 
 /// Returns `text` as one filename that is valid on Windows, Linux and macOS. The result does not
-/// depend on the system that runs the code. A valid filename comes back unchanged.
+/// depend on the system that runs the code. A name that already follows the
+/// rules does not change.
 ///
 /// - `options.replacement` replaces each forbidden character: `/ \ < > : " | ? *`, the control
 ///   characters U+0000 to U+001F and U+007F to U+009F, and the Unicode noncharacters.
@@ -94,7 +95,7 @@ priv fn kept_len(text: str, replacement: str) -> u64 {
 /// bytes. Returns where it stopped in `text`.
 priv fn push_replaced(mut name: str, text: str, replacement: str, max: u64) -> u64 {
     let at: u64 = 0
-    while at < text.len() && name.len() < max {
+    while name.len() < max {
         let next = find_forbidden(text, at)
         name.push(text[at..next])
         if next == text.len() { return next }
