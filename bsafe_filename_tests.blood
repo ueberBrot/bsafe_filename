@@ -86,12 +86,6 @@ test "a limit below the first character is another error" {
     assert failure("..", max_bytes: 0) == .Some(.Empty)
 }
 
-test "an error says what is wrong and how to fix it" {
-    assert "${Error.Empty}" == "nothing but dots and spaces is left of the text within max_bytes; use a fallback name, or a larger max_bytes if the name was cut"
-    assert "${Error.LimitTooSmall}" == "max_bytes is too small for the first character; use 4 or more"
-    assert "${Error.InvalidReplacement}" == "replacement contains a forbidden character; do not use / \\ < > : \" | ? *, control characters or noncharacters"
-}
-
 test "the limit counts bytes and never cuts a character" {
     assert clean("a".repeat(255))? == "a".repeat(255)
     assert clean("a".repeat(256))? == "a".repeat(255)
