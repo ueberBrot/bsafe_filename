@@ -117,7 +117,7 @@ test "the extension stays when a name is cut" {
     assert clean("$long. The end")? == "a".repeat(255)
 }
 
-test "memory does not grow with the length of the text times the replacement" {
+test "memory does not grow with the length of the text" {
     let long = "x".repeat(1000)
     for unit in ["a", "/", "a/", "字", "😀"] {
         for end in ["", ".txt", " . ", "/.txt"] {
@@ -125,8 +125,7 @@ test "memory does not grow with the length of the text times the replacement" {
             for replacement in ["_", "", ".", "$long ", ".$long"] {
                 let before = std.perf.heap_bytes()
                 let _ = try clean(text, replacement: replacement.clone())
-                // A replacement for each character would need 100 MB.
-                assert std.perf.heap_bytes() - before < 3 * text.len() + 20_000
+                assert std.perf.heap_bytes() - before < 20_000
             }
         }
     }

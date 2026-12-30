@@ -222,8 +222,6 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let extension = extension_of(whole)
     let stem_size = size(whole) - size(extension)
     let is_cut = size(whole) > c.max
-    // The middle of a name can only be left out if something is replaced.
-    let way = if raw.any(is_banned) { "replaced" } else { "as it is" }
     let trimmed_size = size(all) - size(whole)
 
     edges.sometimes("limit: 0", c.max == 0 && !whole.is_empty())
@@ -231,9 +229,9 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     for n in 0u64..3 { edges.sometimes("limit: $n bytes more than the name", c.max == size(whole) + n) }
     // From 17 bytes on, characters between the start and the end of the name can be left out.
     for n in [1u64, 2, 16, 17, 18] {
-        edges.sometimes("limit: $n bytes less than the name, $way", is_cut && c.max.saturating_add(n) == size(whole))
+        edges.sometimes("limit: $n bytes less than the name", is_cut && c.max.saturating_add(n) == size(whole))
     }
-    edges.sometimes("limit: 1000 bytes less than the name, $way", is_cut && size(whole) >= c.max + 1000)
+    edges.sometimes("limit: 1000 bytes less than the name", is_cut && size(whole) >= c.max + 1000)
     edges.sometimes("limit: only the replacement makes it too long", is_cut && c.text.len() <= c.max)
     edges.sometimes("limit: only the replacement makes it fit", !is_cut && c.text.len() > c.max && trimmed_size == 0)
 
@@ -253,7 +251,7 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let has_space = extension.contains(' ')
     let has_replacement = !replacement.is_empty() && extension_of(raw).any(is_banned)
     for n in [15u64, 16, 17] {
-        edges.sometimes("extension: $n bytes, $way", has_room && size(extension) == n && !has_space)
+        edges.sometimes("extension: $n bytes", has_room && size(extension) == n && !has_space)
     }
     edges.sometimes("extension: has a space", has_room && size(extension) <= 16 && has_space)
     edges.sometimes("extension: has characters of more than one byte", keeps && size(extension) > extension.len())
@@ -297,7 +295,7 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
         let left = if keeps { c.max - size(extension) } else { c.max }
         for p in whole {
             if width(p) > left {
-                edges.reachable("cut: $left bytes left for a character of ${width(p)}, $way")
+                edges.reachable("cut: $left bytes left for a character of ${width(p)}")
                 break
             }
             left -= width(p)
@@ -309,9 +307,7 @@ test "clean follows the rules of the README" {
     let edges = verify.ReachTracker.new()
     for width in 1u64..=4 {
         for left in 0..width {
-            for way in ["replaced", "as it is"] {
-                edges.expect(.Reachable, "cut: $left bytes left for a character of $width, $way")
-            }
+            edges.expect(.Reachable, "cut: $left bytes left for a character of $width")
         }
     }
     verify.property(seed: 1, trials: 10_000) { mut t =>

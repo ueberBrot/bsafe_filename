@@ -61,8 +61,7 @@ pub fn clean(text: str, options: Options = .{}) -> str fails { Error } {
 
 /// `text` with its forbidden characters replaced. If the name is too long, its middle can be missing,
 /// because `shorten` keeps only the start and the extension. So memory does not grow
-/// with the length of `text` times the length of the replacement, unless `options.max_bytes` allows
-/// such a long name.
+/// with the length of `text`, unless `options.max_bytes` allows such a long name.
 priv fn replace_forbidden(text: str, options: Options) -> str {
     let replacement: view str = options.replacement
     let kept: view str = text[..kept_len(text, replacement)]
@@ -97,9 +96,11 @@ priv fn kept_len(text: str, replacement: str) -> u64 {
 priv fn push_replaced(mut name: str, text: str, replacement: str, max: u64) -> u64 {
     let at: u64 = 0
     while name.len() < max {
-        let next = find_forbidden(text, at)
+        // With 3 more bytes, `name` reaches `max` even if a character has to be left out here.
+        let end = text.floor_char_boundary(at.saturating_add(max).saturating_add(3))
+        let next = find_forbidden(text[..end], at)
         name.push(text[at..next])
-        if next == text.len() { return next }
+        if next == end { return next }
         name.push(replacement)
         at = next + text.decode_char(next).len
     }
