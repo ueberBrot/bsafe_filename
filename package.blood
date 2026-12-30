@@ -1,6 +1,6 @@
 Package {
     name: "bsafe_filename"
-    version: "0.0.1"
+    version: "0.0.2"
     toolchain: "0.0.28"
     caps: []
     test_caps: [.Env, .Fs]
