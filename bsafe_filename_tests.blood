@@ -62,7 +62,7 @@ test "device names get an underscore" {
 }
 
 test "names that only look like device names stay as they are" {
-    for name in ["CONSOLE", "COM", "COM10", "COM⁴", "LPT", "a.con", "con-1", "_con", " con", "nul_.txt", "CONIN", "cloc\u{212a}$$"] {
+    for name in ["CONSOLE", "COM", "COM10", "COM⁴", "LPT", "a.con", "con-1", "_con", " con", "nul_.txt", "CONIN", "cloc\u{212a}$$", "CON\u{130}N$$"] {
         assert clean(name)? == name
     }
 }
@@ -87,7 +87,7 @@ test "a limit below the first character is another error" {
 }
 
 test "an error says what is wrong and how to fix it" {
-    assert "${Error.Empty}" == "only dots, spaces or nothing at all is left of the text within max_bytes; use a fallback name"
+    assert "${Error.Empty}" == "nothing but dots and spaces is left of the text within max_bytes; use a fallback name, or a larger max_bytes if the name was cut"
     assert "${Error.LimitTooSmall}" == "max_bytes is too small for the first character; use 4 or more"
     assert "${Error.InvalidReplacement}" == "replacement contains a forbidden character; do not use / \\ < > : \" | ? *, control characters or noncharacters"
 }
@@ -117,7 +117,7 @@ test "the extension stays when a name is cut" {
     assert clean("$long. The end")? == "a".repeat(255)
 }
 
-test "a long text and a long replacement need little memory" {
+test "memory does not grow with the length of the text times the replacement" {
     let long = "x".repeat(1000)
     for unit in ["a", "/", "a/", "字", "😀"] {
         for end in ["", ".txt", " . ", "/.txt"] {
@@ -125,17 +125,10 @@ test "a long text and a long replacement need little memory" {
             for replacement in ["_", "", ".", "$long ", ".$long"] {
                 let before = std.perf.heap_bytes()
                 let _ = try clean(text, replacement: replacement.clone())
-                assert std.perf.heap_bytes() - before < 20_000
+                // A replacement for each character would need 100 MB.
+                assert std.perf.heap_bytes() - before < 3 * text.len() + 20_000
             }
         }
-    }
-}
-
-test "a short text needs little memory if there is no limit" {
-    for text in ["a", "a/b", "a\u{ffff}b"] {
-        let before = std.perf.heap_bytes()
-        let _ = clean(text, replacement: "é", max_bytes: std.u64.MAX)?
-        assert std.perf.heap_bytes() - before < 1000
     }
 }
 

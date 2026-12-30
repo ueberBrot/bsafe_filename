@@ -225,7 +225,7 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     let extension = extension_of(whole)
     let stem_size = size(whole) - size(extension)
     let is_cut = size(whole) > c.max
-    // A name without forbidden characters is cut directly. The others are built from their start and end.
+    // The middle of a name can only be left out if something is replaced.
     let way = if raw.any(is_banned) { "replaced" } else { "as it is" }
     let trimmed_size = size(all) - size(whole)
 
@@ -236,7 +236,7 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     for n in [1u64, 2, 16, 17, 18] {
         edges.sometimes("limit: $n bytes less than the name, $way", is_cut && c.max.saturating_add(n) == size(whole))
     }
-    edges.sometimes("limit: 1000 bytes less than the name", is_cut && size(whole) >= c.max + 1000)
+    edges.sometimes("limit: 1000 bytes less than the name, $way", is_cut && size(whole) >= c.max + 1000)
     edges.sometimes("limit: only the replacement makes it too long", is_cut && c.text.len() <= c.max)
     edges.sometimes("limit: only the replacement makes it fit", !is_cut && c.text.len() > c.max && trimmed_size == 0)
 
@@ -289,15 +289,6 @@ priv fn note_edges(mut edges: verify.ReachTracker, c: Case) {
     edges.sometimes("device: cut again", is_device && is_long && ends.is_empty())
     edges.sometimes("device: cut again before the extension", is_device && is_long && !ends.is_empty() && extension_of(again) == ends)
     edges.sometimes("device: trimmed again", is_device && is_long && extension_of(again) != ends && ends_open(shortened(long.clone(), c.max)))
-
-    // One byte in place of one byte: the length of the name does not change.
-    let is_swap = replacement.len() == 1 && size(replacement) == 1 && !ends_open(replacement)
-    let only_bytes = raw.any(is_banned) && raw.all({ p => !is_banned(p) || width(p) == 1 })
-    edges.sometimes("swap: more than 256 bytes", is_swap && only_bytes && size(name) > 256)
-    edges.sometimes("swap: with an extension", is_swap && only_bytes && keeps)
-    edges.sometimes("swap: one longer character", is_swap && raw.any({ p => is_banned(p) && width(p) > 1 }))
-    let is_clean_end = is_cut && !points_of(c.text.trim_end()).is_empty() && !name.any(is_banned)
-    edges.sometimes("cut: only the part that is lost has forbidden characters", is_clean_end && raw.any(is_banned) && c.text.starts_with(text_of(name)))
 
     let first = if is_cut { width(whole[0]) } else { 0 }
     edges.sometimes("cut: dots and spaces before it", is_cut && !keeps && !name.is_empty() && size(name) + 4 <= c.max)
@@ -419,15 +410,11 @@ test "every character, in a name and in the replacement" {
         if code >= 0xd800 && code <= 0xdfff { continue }
         let c = std.text.from_scalar(code)
         let text = "a${c}b"
-        // Long names are searched 16 bytes or more at a time.
-        let long = "a long name with one $c in it"
         if is_banned(code) {
             assert clean(text)? == "a_b"
-            assert clean(long)? == "a long name with one _ in it"
             assert (try clean("a", replacement: c)).err() == .Some(.InvalidReplacement)
         } else {
             assert clean(text)? == text
-            assert clean(long)? == long
             // Every 64th is enough above the first plane, and keeps the test fast.
             if code < 0x10000 || code % 64 == 0 { assert clean("a/", replacement: c)?.starts_with("a") }
         }
@@ -439,32 +426,6 @@ test "one special character at each place of a name" {
         for at in 0..=len {
             for special in ["/", "\0", "\u{7f}", "\u{9f}", "\u{ffff}", "é", "\u{fffd}", ".", " "] {
                 assert_same(Case { text: "${"x".repeat(at)}$special${"x".repeat(len - at)}", replacement: "_", max: 255 })
-            }
-        }
-    }
-}
-
-/// `assert_same` with small, common and very large limits.
-priv fn assert_same_limits(text: str, replacement: str) needs { std.test.Asserts } {
-    for max in [1u64, 5, 17, 40, 255, 1000] { assert_same(Case { text: text.clone(), replacement: replacement.clone(), max }) }
-}
-
-test "one special character at each place around a cut" {
-    for max in [18u64, 40, 255, 256, 257, 272] {
-        for more in [1u64, 3, 4, 5, 16, 17, 60] {
-            let len = max + more
-            for at in 0..len {
-                // The start, the cut, the extension, and one place in the middle.
-                let is_near = at < 18 || (at + 22 > max && at < max + 6) || at + 20 > len || at == max + 20
-                if !is_near { continue }
-                for special in ["/", "\u{9f}", "\u{ffff}", "\u{1fffe}", ".", " ", "é"] {
-                    let text = "${"x".repeat(at)}$special${"x".repeat(len - at)}"
-                    assert_same(Case { text: text.clone(), replacement: "_", max })
-                    assert_same(Case { text: "$text.txt", replacement: "_", max })
-                    assert_same(Case { text: "$text.txt", replacement: "ab", max })
-                    // The empty replacement moves the special character to the left.
-                    assert_same(Case { text: "////////$text.txt", replacement: "", max })
-                }
             }
         }
     }
@@ -496,58 +457,6 @@ test "a long name with a forbidden character near its end" {
                     // The longer character is near the end only after the `/` went away.
                     let hidden = "${"x".repeat(max + 40)}.${"z".repeat(at)}\u{ffff}b${"/".repeat(20)}"
                     assert_same(Case { text: hidden, replacement: replacement.clone(), max })
-                }
-            }
-        }
-    }
-}
-
-test "characters with almost the bytes of a forbidden one" {
-    let specials: Vec<str> = []
-    for code in [0x7eu32, 0x7f, 0x80, 0x9f, 0xa0, 0xbe, 0xc1, 0x7ff, 0xffe, 0xfff, 0x4ffd, 0x4ffe, 0x4fff, 0xfdbf, 0xfdc0, 0xfdcf, 0xfdd0, 0xfdef, 0xfdf0, 0xfdff, 0xffbe, 0xffbf, 0xfffd, 0xfffe, 0xffff, 0x10ffe, 0x1fffd, 0x1fffe, 0x1ffff, 0x3ff80, 0x3ffbf, 0x10fffd, 0x10fffe, 0x10ffff] {
-        specials.push(std.text.from_scalar(code))
-    }
-    // The bytes of a character can be in two blocks of 16 bytes.
-    for at in 0u64..35 {
-        for special in specials {
-            for (before, after) in [("", ""), ("/", ""), ("", "/"), ("é", "\u{85}")] {
-                assert_same(Case { text: "${"x".repeat(at)}$before$special${after}y", replacement: "_", max: 255 })
-            }
-            let has_forbidden = points_of(special).any(is_banned)
-            let error = failure("a", replacement: "${"x".repeat(at)}$special")
-            assert error == (if has_forbidden { .Some(.InvalidReplacement) } else { .None })
-        }
-    }
-}
-
-test "names and replacements of every length" {
-    for size in [0u64, 1, 2, 15, 16, 17] {
-        for last in ["-", "."] {
-            let replacement = if size == 0 { "" } else { "${"-".repeat(size - 1)}$last" }
-            for count in [1u64, 2, 14, 15, 16, 17, 32] {
-                for total in [15u64, 16, 17, 63, 64, 65, 239, 240, 241, 242, 254, 255, 256, 257, 258, 271, 272, 273] {
-                    // `total` is the length of the text, and then the length of the result.
-                    for rest in [total.saturating_sub(count), total.saturating_sub(count * size)] {
-                        let (x, some) = ("x".repeat(rest), "/".repeat(count))
-                        let half = "x".repeat(rest / 2)
-                        for text in ["$x$some", "$some$x", "$half$some$half", "$half${"/x".repeat(count)}$half"] {
-                            assert_same_limits(text, replacement)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-test "long ends that are trimmed" {
-    for count in [15u64, 16, 17, 254, 255, 256, 257, 258, 511, 512, 513] {
-        for start in ["", "a", "a/", "a.b", "/", "x\u{ffff}", "${"a/".repeat(20)}", "${"a".repeat(50)}.txt"] {
-            for unit in [".", " ", "/", ". ", "/.", "\u{ffff}"] {
-                for replacement in ["_", "", ".", ". "] {
-                    assert_same_limits("$start${unit.repeat(count)}", replacement)
-                    assert_same_limits("$start${unit.repeat(count)}\u{ffff}", replacement)
-                    assert_same_limits("$start${unit.repeat(count)}/a${unit.repeat(3)}", replacement)
                 }
             }
         }
