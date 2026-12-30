@@ -5,7 +5,7 @@ A Blood library that turns any text into one filename that is valid on Windows, 
 ## Install
 
 ```sh
-blood pkg add github:ueberBrot/bsafe_filename@v0.1.0
+blood pkg add github:ueberBrot/bsafe_filename@v0.0.1
 ```
 
 The library needs no capabilities and has no dependencies. It is tested with Blood 0.0.26 on macOS and Linux. The Windows rules come from the Blood compiler and [Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file) and are not tested on Windows.
