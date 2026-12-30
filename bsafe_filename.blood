@@ -211,7 +211,7 @@ priv fn replace_short(name: [u8], replacement: [u8], max: u64) -> Option<str> {
     let end_hits = ascii_hits(std.simd.u8x16.load(name, name.len() - 16)).bitmask()
     let same = if extension == 0 { MAX_EXTENSION } else { extension }
     if end_hits >> (16 - same).to_u32() != 0 { return .None }
-    let stem = char_start(out, max - extension)
+    let stem = std.bytes.utf8_rewind_incomplete(out, max - extension)
     if extension == 0 { stem = skip_back(out, stem, OPEN) }
     if stem == 0 { return .None }
     std.simd.u8x16.store(std.simd.u8x16.load_tail(name, name.len() - extension, 0), mut out, stem)
@@ -435,10 +435,10 @@ priv fn cut(name: str, max: u64) -> Parts fails { Error } {
     if len <= max { return Parts { stem: len, extension: len } }
     let size = extension_len(bytes, max)
     if size > 0 {
-        let stem = char_start(bytes, max - size)
+        let stem = std.bytes.utf8_rewind_incomplete(bytes, max - size)
         if stem > 0 { return Parts { stem, extension: len - size } }
     }
-    let end = char_start(bytes, max)
+    let end = std.bytes.utf8_rewind_incomplete(bytes, max)
     if end == 0 { fail Error.LimitTooSmall }
     let stem = skip_back(bytes, end, OPEN)
     if stem == 0 { fail Error.Empty }
@@ -454,13 +454,6 @@ priv fn extension_len(name: [u8], max: u64) -> u64 {
         if byte == ' ' { break }
     }
     0
-}
-
-/// The start of the character that the byte at `at` belongs to.
-priv fn char_start(text: [u8], at: u64) -> u64 {
-    let start = at
-    while start > 0 && (text[start] & 0xc0) == 0x80 { start -= 1 }
-    start
 }
 
 priv fn joined(name: str, parts: Parts) -> str {
@@ -524,6 +517,7 @@ priv fn device_len(name: [u8]) -> u64 {
 /// Whether `rest` follows the first three bytes of `name`, in any case. `rest` is in lower case.
 priv fn goes_on(name: [u8], rest: [u8]) -> bool {
     if name.len() < 3 + rest.len() { return false }
+    // `std.bytes.eq_ignore_ascii_case` makes names such as `console.log` take 1.7 times as long.
     for i in 0..rest.len() {
         if std.text.ascii_lower(name[3 + i]) != rest[i] { return false }
     }
