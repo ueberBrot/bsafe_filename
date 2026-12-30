@@ -45,7 +45,8 @@ priv const MAX_EXTENSION: u64 = 16
 ///   name.
 ///
 /// Two texts can give the same name. `text` is one filename, so a path becomes one long name. macOS
-/// also refuses characters that are newer than its Unicode version, and they are not replaced.
+/// also refuses characters that are newer than its Unicode version, and characters with more than 31
+/// combining marks. They are not replaced.
 ///
 /// Fails with `Empty` if nothing is left, with `LimitTooSmall` if the first character does not fit in
 /// `options.max_bytes`, and with `InvalidReplacement` if `options.replacement` contains a forbidden
