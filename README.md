@@ -1,5 +1,7 @@
 # bsafe_filename
 
+[![BloodPkg](https://bloodpkg.org/badge/ueberbrot/bsafe_filename.svg)](https://bloodpkg.org/pkg/ueberbrot/bsafe_filename/)
+
 A Blood library that turns any text into one filename that is valid on Windows, Linux and macOS, for example a page title or a name from a user.
 
 > [!WARNING]
